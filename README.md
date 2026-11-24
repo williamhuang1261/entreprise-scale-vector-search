@@ -56,6 +56,58 @@ This will allow the exploration of techniques to reduce computational cost of ve
 
 This will allow the exploration of techniques to increase computational capacity efficiently for vector search.
 
-## Project structure 
+## Project structure
 
-TO BE DETERMINED
+```
+include/vs/        public headers of the core library
+  common.hpp         Matrix / MatrixView containers
+  distance.hpp       metrics (l2, ip, cosine) and reference distance kernels
+  index.hpp          the Index interface, parameters, registry, save/load
+  flat_index.hpp     exact brute-force index (baseline + ground truth)
+  dataset.hpp        dataset manifests, loading, cached ground truth
+  bench.hpp          benchmark harness (recall, QPS, latency, memory)
+src/core/          core library implementation (vs_core)
+src/cli/           the `vsearch` command-line tool
+tests/             unit tests (Catch2)
+scripts/           dataset download/conversion and plotting
+docs/              write-ups and figures for each phase
+data/              datasets (git-ignored), one directory + dataset.ini each
+results/           benchmark CSVs (git-ignored)
+```
+
+Every index implements one small interface (`build`, `add`, `search`, `save`/`load`) and is
+registered by name, so the CLI and the benchmark harness work with any index without changes.
+Parameters are passed as `key=value` strings and unknown keys are rejected, so a typo can never
+silently produce a misleading benchmark.
+
+## Getting started
+
+Requirements: a C++20 compiler, CMake >= 3.24 and Python 3 for the dataset scripts.
+
+```sh
+# build (Release by default) and test
+cmake -S . -B build -G Ninja
+cmake --build build
+./build/vs_tests
+
+# datasets: python3 -m venv .venv && .venv/bin/pip install -r scripts/requirements.txt
+scripts/fetch_datasets.sh siftsmall sift glove-100 dbpedia-openai-100k
+./build/vsearch generate --name=gauss-100k --kind=gaussian --n=100k --dim=128   # synthetic
+./build/vsearch info
+
+# benchmark: prints a table and appends a row per search config to results/<dataset>.csv
+./build/vsearch bench --dataset=sift --index=flat --k=10 --max-queries=1000
+.venv/bin/python scripts/plot.py pareto results/sift.csv --out docs/figures/sift.png
+```
+
+Use `--max-base=100k` to benchmark on a prefix of a dataset: exact ground truth for that
+subset is computed once and cached next to the dataset. `./build/vsearch help` lists every command.
+
+| Dataset | Vectors | Dim | Metric | Notes |
+|---|---|---|---|---|
+| siftsmall | 10K | 128 | L2 | smoke tests |
+| sift | 1M | 128 | L2 | the classic baseline |
+| glove-100 | 1.18M | 100 | cosine | skewed word-vector distribution |
+| dbpedia-openai-100k | 99K | 1536 | cosine | real OpenAI text embeddings |
+| synthetic | any | any | any | Gaussian or clustered, via `vsearch generate` |
+
