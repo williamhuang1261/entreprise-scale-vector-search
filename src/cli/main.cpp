@@ -1,0 +1,295 @@
+// vsearch: command-line entry point for building, searching and benchmarking indexes.
+
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <iostream>
+#include <string>
+
+#include "args.hpp"
+#include "vs/bench.hpp"
+#include "vs/dataset.hpp"
+#include "vs/index.hpp"
+#include "vs/io.hpp"
+#include "vs/membw.hpp"
+#include "vs/metrics.hpp"
+#include "vs/parallel.hpp"
+#include "vs/synthetic.hpp"
+#include "vs/system.hpp"
+
+namespace fs = std::filesystem;
+using vs::cli::Args;
+
+namespace {
+
+constexpr const char* kUsage = R"(vsearch - vector search experiments
+
+usage: vsearch <command> [options]
+
+commands:
+  info                         system, registered indexes and available datasets
+  generate                     create a synthetic dataset with exact ground truth
+      --name=NAME --kind=gaussian|clustered --n=100k --nq=1k --dim=128
+      [--clusters=100] [--spread=1.0] [--metric=l2] [--seed=42] [--gt-k=100]
+  convert --in=FILE --out=FILE [--max-rows=N]
+                               convert between .fvecs/.bvecs/.fbin/.u8bin (vectors)
+                               or .ivecs/.ibin (neighbors)
+  groundtruth --dataset=NAME   compute and cache exact neighbors for a (sub)set
+      [--k=100] [--verify=N]   --verify re-checks N queries of the shipped ground truth
+  build --dataset=NAME --index=TYPE --out=FILE [--build=k=v,...]
+  search --dataset=NAME --index-file=FILE [--k=10] [--search=k=v,...]
+  membw [--size=2G] [--threads=1,4,10] [--repeats=5]
+                               streaming read bandwidth (the roofline for brute force)
+  bench --dataset=NAME --index=TYPE  full benchmark: recall, QPS, latency, memory
+      [--build=k=v,...]        index build parameters
+      [--search=k=v1|v2,...]   search parameter sweep (cartesian product)
+      [--k=10] [--repeats=3] [--warmup=1] [--latency-queries=1000] [--latency-threads=1]
+      [--qos=default|interactive|background] [--save-index=FILE] [--index-file=FILE]
+      [--csv=results/<dataset>.csv] [--jsonl=FILE] [--no-csv] [--per-query=FILE]
+
+common options:
+  --data-dir=DIR     dataset root (default: $VS_DATA_DIR or ./data)
+  --threads=N        worker threads, 0 = all (default 0)
+  --max-base=N       use only the first N base vectors (accepts 10k, 1M, ...)
+  --max-queries=N    use only the first N queries
+)";
+
+fs::path data_dir(const Args& args) {
+    if (args.has("data-dir")) return args.get("data-dir");
+    if (const char* env = std::getenv("VS_DATA_DIR")) return env;
+    return "data";
+}
+
+std::string require(const Args& args, const std::string& key) {
+    auto value = args.get(key);
+    if (value.empty()) throw std::invalid_argument("missing required option --" + key);
+    return value;
+}
+
+vs::LoadOptions load_options(const Args& args, bool need_groundtruth) {
+    vs::LoadOptions o;
+    o.max_base = args.get_size("max-base", vs::kAllRows);
+    o.max_queries = args.get_size("max-queries", vs::kAllRows);
+    o.threads = args.get_size("threads", 0);
+    o.compute_groundtruth = need_groundtruth;
+    return o;
+}
+
+int cmd_info(const Args& args) {
+    const auto dir = data_dir(args);
+    args.finish();
+    const auto sys = vs::system_info();
+    std::cout << "system\n"
+              << "  cpu         " << sys.cpu << "\n"
+              << "  cores       " << sys.logical_cpus << " logical";
+    if (sys.performance_cores)
+        std::cout << " (" << sys.performance_cores << " performance + " << sys.efficiency_cores << " efficiency)";
+    std::cout << "\n  memory      " << vs::format_bytes(static_cast<double>(sys.memory_bytes)) << "\n"
+              << "  os          " << sys.os << "\n"
+              << "  git commit  " << sys.git_commit << "\n\nindexes\n";
+    for (const auto& info : vs::list_indexes()) {
+        std::cout << "  " << info.name << "  " << info.description << "\n"
+                  << "      build params:  " << info.build_params << "\n"
+                  << "      search params: " << info.search_params << "\n";
+    }
+    std::cout << "\ndatasets in " << fs::absolute(dir).string() << "\n";
+    const auto datasets = vs::list_datasets(dir);
+    if (datasets.empty()) std::cout << "  (none - run scripts/fetch_datasets.sh or `vsearch generate`)\n";
+    for (const auto& m : datasets) {
+        std::cout << "  " << m.name << "  metric=" << vs::to_string(m.metric);
+        try {
+            std::cout << "  base=" << vs::count_rows(m.dir / m.base) << "  queries=" << vs::count_rows(m.dir / m.queries);
+        } catch (const std::exception&) {
+            std::cout << "  (files missing)";
+        }
+        if (!m.description.empty()) std::cout << "  " << m.description;
+        std::cout << "\n";
+    }
+    return 0;
+}
+
+int cmd_generate(const Args& args) {
+    vs::SyntheticSpec spec;
+    const auto name = require(args, "name");
+    spec.kind = args.get("kind", spec.kind);
+    spec.n = args.get_size("n", spec.n);
+    spec.nq = args.get_size("nq", spec.nq);
+    spec.dim = args.get_size("dim", spec.dim);
+    spec.clusters = args.get_size("clusters", spec.clusters);
+    spec.cluster_spread = args.get_double("spread", spec.cluster_spread);
+    spec.seed = args.get_size("seed", spec.seed);
+    spec.metric = vs::parse_metric(args.get("metric", "l2"));
+    const auto gt_k = args.get_size("gt-k", 100);
+    const auto threads = args.get_size("threads", 0);
+    const auto dir = data_dir(args);
+    args.finish();
+
+    vs::Timer t;
+    vs::write_synthetic_dataset(dir, name, spec, gt_k, threads);
+    std::cout << "wrote " << (dir / name).string() << " in " << t.seconds() << " s\n";
+    return 0;
+}
+
+int cmd_convert(const Args& args) {
+    const fs::path in = require(args, "in");
+    const fs::path out = require(args, "out");
+    const auto max_rows = args.get_size("max-rows", vs::kAllRows);
+    args.finish();
+    const auto ext = in.extension().string();
+    if (ext == ".ivecs" || ext == ".ibin") {
+        const auto m = vs::load_neighbors(in, max_rows);
+        vs::save_neighbors(out, m);
+        std::cout << "wrote " << m.rows() << " x " << m.dim() << " neighbors to " << out.string() << "\n";
+    } else {
+        const auto m = vs::load_vectors(in, max_rows);
+        vs::save_vectors(out, m);
+        std::cout << "wrote " << m.rows() << " x " << m.dim() << " vectors to " << out.string() << "\n";
+    }
+    return 0;
+}
+
+int cmd_groundtruth(const Args& args) {
+    const auto name = require(args, "dataset");
+    auto options = load_options(args, true);
+    options.gt_k = args.get_size("k", 100);
+    const auto verify = args.get_size("verify", 0);
+    const auto dir = data_dir(args);
+    args.finish();
+
+    const auto ds = vs::load_dataset(dir, name, options);
+    std::cout << "ground truth: " << ds.groundtruth.rows() << " queries x " << ds.groundtruth.dim() << " neighbors\n";
+    if (verify > 0) {
+        // Recompute exact neighbors for a few queries and compare with the stored ground truth.
+        const auto nq = std::min(verify, ds.queries.rows());
+        const auto k = std::min<std::size_t>(ds.groundtruth.dim(), 10);
+        const auto fresh = vs::compute_groundtruth(ds.base, ds.queries.view().slice(0, nq), ds.metric, k, options.threads);
+        vs::SearchResult as_result(nq, k);
+        for (std::size_t i = 0; i < nq * k; ++i) as_result.labels[i] = fresh.data()[i];
+        const double agreement = vs::recall_at_k(as_result, ds.groundtruth, k);
+        std::cout << "verify: recomputed top-" << k << " for " << nq << " queries, agreement with stored = " << agreement
+                  << (agreement > 0.999 ? "  OK" : "  MISMATCH (ties or wrong metric/file?)") << "\n";
+        if (agreement <= 0.999) return 2;
+    }
+    return 0;
+}
+
+int cmd_build(const Args& args) {
+    const auto name = require(args, "dataset");
+    const auto type = require(args, "index");
+    const fs::path out = require(args, "out");
+    const auto options = load_options(args, false);
+    const auto spec = args.get("build");
+    const auto dir = data_dir(args);
+    args.finish();
+
+    const auto ds = vs::load_dataset(dir, name, options);
+    vs::IndexConfig config{ds.metric, ds.base.dim(), options.threads, vs::Params::parse(spec)};
+    vs::Timer t;
+    auto index = vs::make_index(type, config);
+    index->build(ds.base);
+    const auto seconds = t.seconds();
+    index->save(out);
+    std::cout << "built " << type << " over " << index->size() << " vectors in " << seconds << " s, saved to "
+              << out.string() << " (" << vs::format_bytes(static_cast<double>(fs::file_size(out))) << ")\n";
+    return 0;
+}
+
+int cmd_membw(const Args& args) {
+    const auto bytes = args.get_size("size", 2'000'000'000);
+    const auto repeats = args.get_size("repeats", 5);
+    const auto list = args.get("threads", "1,2,4,6,8,10");
+    args.finish();
+    std::cout << "streaming read bandwidth over " << vs::format_bytes(static_cast<double>(bytes)) << "\n"
+              << "threads  best GB/s  mean GB/s\n";
+    std::size_t start = 0;
+    while (start <= list.size()) {
+        const auto comma = list.find(',', start);
+        const auto item = list.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+        const auto r = vs::measure_read_bandwidth(bytes, std::stoul(item), repeats);
+        std::printf("%7zu  %9.1f  %9.1f\n", r.threads, r.best_gbps, r.mean_gbps);
+        std::fflush(stdout);
+        if (comma == std::string::npos) break;
+        start = comma + 1;
+    }
+    return 0;
+}
+
+int cmd_bench(const Args& args, bool quick) {
+    const auto name = require(args, "dataset");
+    const auto options = load_options(args, true);
+    vs::BenchOptions o;
+    o.k = args.get_size("k", 10);
+    o.threads = options.threads;
+    o.search_spec = args.get("search");
+    if (quick) {
+        o.index_file = require(args, "index-file");
+        o.repeats = 1;
+        o.warmup = 0;
+        o.latency_queries = 0;
+    } else {
+        o.index_file = args.get("index-file");
+        o.index_type = o.index_file.empty() ? require(args, "index") : args.get("index", "");
+        o.build_spec = args.get("build");
+        o.repeats = args.get_size("repeats", o.repeats);
+        o.warmup = args.get_size("warmup", o.warmup);
+        o.latency_queries = args.get_size("latency-queries", o.latency_queries);
+        o.latency_threads = args.get_size("latency-threads", o.latency_threads);
+        o.release_base = true;  // the CLI never needs the base vectors after the build
+        o.qos = args.get("qos", o.qos);
+        if (args.has("save-index")) o.save_index = fs::path(args.get("save-index"));
+        o.per_query = args.get("per-query");
+    }
+    const bool no_csv = !quick && args.flag("no-csv");
+    const fs::path csv = quick ? fs::path() : fs::path(args.get("csv", "results/" + name + ".csv"));
+    const fs::path jsonl = quick ? fs::path() : fs::path(args.get("jsonl"));
+    const auto dir = data_dir(args);
+    args.finish();
+    vs::set_thread_qos(o.qos);  // validate early, before loading data
+
+#if !defined(__OPTIMIZE__)
+    std::cerr << "warning: this is an unoptimized build; timings are not meaningful (use -DCMAKE_BUILD_TYPE=Release)\n";
+#endif
+    auto ds = vs::load_dataset(dir, name, options);
+    const std::size_t n = ds.base.rows(), dim = ds.base.dim();
+    const auto rows = vs::run_benchmark(ds, o);
+    std::cout << "\n" << ds.name << "  n=" << n << "  dim=" << dim << "  nq=" << ds.queries.rows()
+              << "  k=" << o.k << "  threads=" << vs::resolve_threads(o.threads) << "\n\n"
+              << vs::format_table(rows);
+    if (!quick && !no_csv) {
+        vs::append_csv(csv, rows);
+        std::cout << "\nappended " << rows.size() << " row(s) to " << csv.string() << "\n";
+    }
+    if (!jsonl.empty()) vs::append_jsonl(jsonl, rows);
+    return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    if (argc < 2) {
+        std::cerr << kUsage;
+        return 1;
+    }
+    const std::string command = argv[1];
+    try {
+        const Args args(argc, argv, 2);
+        if (!args.positional().empty()) throw std::invalid_argument("unexpected argument '" + args.positional().front() + "'");
+        if (command == "help" || command == "--help" || command == "-h") {
+            std::cout << kUsage;
+            return 0;
+        }
+        if (command == "info") return cmd_info(args);
+        if (command == "generate") return cmd_generate(args);
+        if (command == "convert") return cmd_convert(args);
+        if (command == "groundtruth") return cmd_groundtruth(args);
+        if (command == "build") return cmd_build(args);
+        if (command == "search") return cmd_bench(args, true);
+        if (command == "bench") return cmd_bench(args, false);
+        if (command == "membw") return cmd_membw(args);
+        std::cerr << "unknown command '" << command << "'\n\n" << kUsage;
+        return 1;
+    } catch (const std::exception& e) {
+        std::cerr << "error: " << e.what() << "\n";
+        return 1;
+    }
+}

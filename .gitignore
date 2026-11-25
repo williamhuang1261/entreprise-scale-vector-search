@@ -70,3 +70,15 @@ Testing/
 
 # Jetbrains
 .idea/
+
+# CLion / CMake build trees
+cmake-build-*/
+
+# Datasets, benchmark results and saved indexes (large, machine-specific)
+data/
+results/
+*.vsi
+
+# Python
+.venv/
+__pycache__/

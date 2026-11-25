@@ -56,6 +56,80 @@ This will allow the exploration of techniques to reduce computational cost of ve
 
 This will allow the exploration of techniques to increase computational capacity efficiently for vector search.
 
-## Project structure 
+## Project structure
 
-TO BE DETERMINED
+```
+include/vs/        public headers of the core library
+  common.hpp         Matrix / MatrixView containers
+  distance.hpp       metrics (l2, ip, cosine) and reference distance kernels
+  index.hpp          the Index interface, parameters, registry, save/load
+  flat_index.hpp     exact brute-force index: strategies, top-k collectors, fp16
+  kernels.hpp        distance kernels (scalar, auto-vectorized, NEON; fp32/fp16)
+  ivf_index.hpp      inverted file (IVF-Flat), per-query or grouped (GEMM) search
+  kmeans.hpp         k-means (Lloyd / mini-batch) used to train IVF
+  kdtree_index.hpp   k-d tree, exact or leaf-budgeted best-bin-first
+  lsh_index.hpp      locality-sensitive hashing (SimHash / p-stable, multi-probe)
+  hnsw_index.hpp     HNSW graph (with single-layer and k-NN-edge ablations)
+  vamana_index.hpp   Vamana graph (DiskANN), RobustPrune with alpha
+  dataset.hpp        dataset manifests, loading, cached ground truth
+  bench.hpp          benchmark harness (recall, QPS, latency, memory)
+src/core/          core library implementation (vs_core)
+src/cli/           the `vsearch` command-line tool
+tests/             unit tests (Catch2)
+scripts/           dataset download/conversion and plotting
+docs/              write-ups and figures for each phase (phaseN.md)
+docs/methods/      a short performance report per method
+data/              datasets (git-ignored), one directory + dataset.ini each
+results/           benchmark CSVs (git-ignored)
+```
+
+Every index implements one small interface (`build`, `add`, `search`, `save`/`load`) and is
+registered by name, so the CLI and the benchmark harness work with any index without changes.
+Parameters are passed as `key=value` strings and unknown keys are rejected, so a typo can never
+silently produce a misleading benchmark.
+
+## Getting started
+
+Requirements: a C++20 compiler, CMake >= 3.24 and Python 3 for the dataset scripts.
+
+```sh
+# build (Release by default) and test
+cmake -S . -B build -G Ninja
+cmake --build build
+./build/vs_tests
+
+# datasets: python3 -m venv .venv && .venv/bin/pip install -r scripts/requirements.txt
+scripts/fetch_datasets.sh siftsmall sift glove-100 dbpedia-openai-100k
+./build/vsearch generate --name=gauss-100k --kind=gaussian --n=100k --dim=128   # synthetic
+./build/vsearch info
+
+# benchmark: prints a table and appends a row per search config to results/<dataset>.csv
+./build/vsearch bench --dataset=sift --index=flat --k=10 --max-queries=1000
+.venv/bin/python scripts/plot.py pareto results/sift.csv --out docs/figures/sift.png
+```
+
+The flat index takes options for the experiments of Phase 1, for example
+`--build=storage=fp16 --search=strategy=gemm,topk=buffer` (the fastest batch configuration) or
+`--search=strategy=database --latency-threads=10` (the lowest single-query latency).
+`./build/vsearch membw` measures memory bandwidth, the ceiling for streaming scans.
+
+Approximate indexes are swept the same way, e.g.
+`--index=ivf --build=nlist=1024 --search="nprobe=8|16|32,strategy=grouped"`. Every row records
+recall, throughput, latency, distances computed per query and index statistics. The measured
+performance of each method is summarized in [docs/methods](docs/methods/README.md).
+
+The experiment scripts (`scripts/phaseN_experiments.sh`) take adjustable dataset sizes for quick
+runs: `VS_MAX_BASE=10000 VS_MAX_QUERIES=200 scripts/phase3_experiments.sh glove`. Capped runs write
+to `results/n<base>-q<queries>/` and never mix with full-size results.
+
+Use `--max-base=100k` to benchmark on a prefix of a dataset: exact ground truth for that
+subset is computed once and cached next to the dataset. `./build/vsearch help` lists every command.
+
+| Dataset | Vectors | Dim | Metric | Notes |
+|---|---|---|---|---|
+| siftsmall | 10K | 128 | L2 | smoke tests |
+| sift | 1M | 128 | L2 | the classic baseline |
+| glove-100 | 1.18M | 100 | cosine | skewed word-vector distribution |
+| dbpedia-openai-100k | 99K | 1536 | cosine | real OpenAI text embeddings |
+| synthetic | any | any | any | Gaussian or clustered, via `vsearch generate` |
+
