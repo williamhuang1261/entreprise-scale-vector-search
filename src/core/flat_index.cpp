@@ -1,63 +1,373 @@
 #include "vs/flat_index.hpp"
 
+#include <algorithm>
+#include <atomic>
+#include <stdexcept>
+#include <type_traits>
+
 #include "vs/parallel.hpp"
 #include "vs/topk.hpp"
 
+#if defined(__APPLE__)
+#define ACCELERATE_NEW_LAPACK
+#include <Accelerate/Accelerate.h>
+#define VS_HAVE_ACCELERATE 1
+#else
+#define VS_HAVE_ACCELERATE 0
+#endif
+
 namespace vs {
+namespace {
+
+enum class Strategy { Query, Database, Blocked, Gemm };
+
+Strategy parse_strategy(const std::string& name) {
+    if (name == "query") return Strategy::Query;
+    if (name == "database") return Strategy::Database;
+    if (name == "blocked") return Strategy::Blocked;
+    if (name == "gemm") return Strategy::Gemm;
+    throw std::invalid_argument("unknown strategy '" + name + "' (expected query, database, blocked or gemm)");
+}
+
+/// Everything a search strategy needs, independent of element type.
+struct Job {
+    MatrixView<float> queries;
+    std::size_t k;
+    std::size_t n;
+    std::size_t d;
+    std::size_t threads;
+    std::size_t qblock;
+    std::size_t dblock;
+    bool blas_multi;
+    const float* norms;
+    SearchResult* out;
+};
+
+// ---- compile-time dispatch helpers -----------------------------------------------
+
+template <typename F>
+void with_kernel(Kernel kernel, F&& f) {
+    switch (kernel) {
+        case Kernel::Scalar: return f(std::integral_constant<Kernel, Kernel::Scalar>{});
+        case Kernel::Autovec: return f(std::integral_constant<Kernel, Kernel::Autovec>{});
+        case Kernel::Neon:
+#if VS_HAVE_NEON
+            return f(std::integral_constant<Kernel, Kernel::Neon>{});
+#else
+            throw std::invalid_argument("kernel=neon is not available on this CPU");
+#endif
+    }
+}
+
+template <typename F>
+void with_bool(bool value, F&& f) {
+    if (value) f(std::true_type{});
+    else f(std::false_type{});
+}
+
+template <typename F>
+void with_topk(TopKMode mode, F&& f) {
+    switch (mode) {
+        case TopKMode::Heap: return f(std::type_identity<TopK>{});
+        case TopKMode::Buffer: return f(std::type_identity<TopKBuffer>{});
+        case TopKMode::Select: return f(std::type_identity<TopKSelect>{});
+    }
+}
+
+// ---- strategies ---------------------------------------------------------------------
+
+template <Kernel K, bool L2, typename T, typename C>
+void scan(const float* q, const T* base, std::size_t d, std::size_t begin, std::size_t end, C& collector) {
+    const T* x = base + begin * d;
+    for (std::size_t i = begin; i < end; ++i, x += d)
+        collector.push(kernels::distance<K, L2>(q, x, d), static_cast<label_t>(i));
+}
+
+/// Threads take queries; each query streams the whole base set.
+template <Kernel K, bool L2, typename T, typename C>
+void search_by_query(const T* base, const Job& job) {
+    const std::size_t nq = job.queries.rows;
+    const std::size_t grain = std::clamp<std::size_t>(nq / (resolve_threads(job.threads) * 8), 1, 16);
+    parallel_chunks(nq, job.threads, grain, [&](std::size_t begin, std::size_t end) {
+        C collector(job.k);
+        for (std::size_t q = begin; q < end; ++q) {
+            scan<K, L2>(job.queries.row(q), base, job.d, 0, job.n, collector);
+            collector.write_sorted(job.out->distances_row(q), job.out->labels_row(q));
+        }
+    });
+}
+
+/// Threads take slices of the base set (for all queries), then results are merged.
+template <Kernel K, bool L2, typename T, typename C>
+void search_by_database(const T* base, const Job& job) {
+    const std::size_t nq = job.queries.rows, k = job.k;
+    const std::size_t threads = resolve_threads(job.threads);
+    const std::size_t chunks = std::min(job.n, threads == 1 ? std::size_t{1} : threads * 4);
+    const std::size_t chunk_rows = (job.n + chunks - 1) / chunks;
+    std::vector<float> part_dist(chunks * nq * k);
+    std::vector<label_t> part_label(chunks * nq * k);
+
+    parallel_for(chunks, threads, [&](std::size_t c) {
+        const std::size_t begin = c * chunk_rows, end = std::min(job.n, begin + chunk_rows);
+        C collector(k);
+        for (std::size_t q = 0; q < nq; ++q) {
+            if (begin < end) scan<K, L2>(job.queries.row(q), base, job.d, begin, end, collector);
+            const std::size_t at = (c * nq + q) * k;
+            collector.write_sorted(part_dist.data() + at, part_label.data() + at);
+        }
+    });
+    parallel_for(nq, threads, [&](std::size_t q) {
+        TopK top(k);
+        for (std::size_t c = 0; c < chunks; ++c) {
+            const std::size_t at = (c * nq + q) * k;
+            for (std::size_t j = 0; j < k && part_label[at + j] >= 0; ++j) top.push(part_dist[at + j], part_label[at + j]);
+        }
+        top.write_sorted(job.out->distances_row(q), job.out->labels_row(q));
+    });
+}
+
+/// Query blocks that fit the thread count; each block keeps one collector per query.
+template <typename F>
+void for_query_blocks(const Job& job, F&& f) {
+    const std::size_t nq = job.queries.rows;
+    const std::size_t threads = resolve_threads(job.threads);
+    const std::size_t qb = std::max<std::size_t>(1, std::min(job.qblock, (nq + threads - 1) / threads));
+    const std::size_t blocks = (nq + qb - 1) / qb;
+    parallel_for(blocks, threads, [&](std::size_t b) { f(b * qb, std::min(nq, (b + 1) * qb)); });
+}
+
+/// Cache blocking: a block of base vectors is scanned by every query of a query block
+/// while it is hot in cache, so memory traffic drops by roughly the query block size.
+template <Kernel K, bool L2, typename T, typename C>
+void search_blocked(const T* base, const Job& job) {
+    for_query_blocks(job, [&](std::size_t q0, std::size_t q1) {
+        std::vector<C> collectors(q1 - q0, C(job.k));
+        for (std::size_t x0 = 0; x0 < job.n; x0 += job.dblock) {
+            const std::size_t x1 = std::min(job.n, x0 + job.dblock);
+            for (std::size_t q = q0; q < q1; ++q) scan<K, L2>(job.queries.row(q), base, job.d, x0, x1, collectors[q - q0]);
+        }
+        for (std::size_t q = q0; q < q1; ++q)
+            collectors[q - q0].write_sorted(job.out->distances_row(q), job.out->labels_row(q));
+    });
+}
+
+#if VS_HAVE_ACCELERATE
+void set_blas_threading(bool multi) {
+    static std::atomic<int> current{-1};
+    const int want = multi ? 1 : 0;
+    if (current.exchange(want) == want) return;
+    if (__builtin_available(macOS 15.0, *)) {
+        BLASSetThreading(multi ? BLAS_THREADING_MULTI_THREADED : BLAS_THREADING_SINGLE_THREADED);
+    }
+}
+#endif
+
+/// Blocked search where a block of dot products is one matrix multiply:
+/// tile = Q_block * X_block^T, then L2 = |q|^2 + |x|^2 - 2 q.x.
+template <bool L2, typename T, typename C>
+void search_gemm(const T* base, const Job& job) {
+#if VS_HAVE_ACCELERATE
+    set_blas_threading(job.blas_multi);
+    const std::size_t d = job.d;
+    std::vector<float> qnorms(job.queries.rows, 0.0f);
+    if constexpr (L2) {
+        for (std::size_t q = 0; q < job.queries.rows; ++q) qnorms[q] = dot(job.queries.row(q), job.queries.row(q), d);
+    }
+    for_query_blocks(job, [&](std::size_t q0, std::size_t q1) {
+        const std::size_t m = q1 - q0;
+        std::vector<C> collectors(m, C(job.k));
+        std::vector<float> tile(m * job.dblock);
+        std::vector<float> converted(std::is_same_v<T, float> ? 0 : job.dblock * d);
+        for (std::size_t x0 = 0; x0 < job.n; x0 += job.dblock) {
+            const std::size_t nb = std::min(job.n, x0 + job.dblock) - x0;
+            const float* block;
+            if constexpr (std::is_same_v<T, float>) {
+                block = base + x0 * d;
+            } else {
+                for (std::size_t i = 0; i < nb * d; ++i) converted[i] = load_float(base[x0 * d + i]);
+                block = converted.data();
+            }
+            cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, static_cast<int>(m), static_cast<int>(nb),
+                        static_cast<int>(d), 1.0f, job.queries.row(q0), static_cast<int>(d), block,
+                        static_cast<int>(d), 0.0f, tile.data(), static_cast<int>(nb));
+            for (std::size_t i = 0; i < m; ++i) {
+                const float* row = tile.data() + i * nb;
+                C& collector = collectors[i];
+                if constexpr (L2) {
+                    const float qn = qnorms[q0 + i];
+                    const float* xn = job.norms + x0;
+                    for (std::size_t j = 0; j < nb; ++j)
+                        collector.push(qn + xn[j] - 2.0f * row[j], static_cast<label_t>(x0 + j));
+                } else {
+                    for (std::size_t j = 0; j < nb; ++j) collector.push(-row[j], static_cast<label_t>(x0 + j));
+                }
+            }
+        }
+        for (std::size_t q = q0; q < q1; ++q)
+            collectors[q - q0].write_sorted(job.out->distances_row(q), job.out->labels_row(q));
+    });
+#else
+    (void)base;
+    (void)job;
+    throw std::invalid_argument("strategy=gemm needs Apple Accelerate (macOS only)");
+#endif
+}
+
+}  // namespace
 
 FlatIndex::FlatIndex(IndexConfig config) : Index(std::move(config)) {
+    storage_ = parse_storage(config_.params.get_string("storage", "fp32"));
     config_.params.require_all_used("flat build");
 }
 
+std::size_t FlatIndex::memory_bytes() const {
+    return f32_.bytes() + f16_.size() * sizeof(half_t) + norms_.size() * sizeof(float);
+}
+
+void FlatIndex::clear() {
+    rows_ = 0;
+    f32_ = Matrix<float>();
+    f16_.clear();
+    f16_.shrink_to_fit();
+    norms_.clear();
+    norms_.shrink_to_fit();
+}
+
 void FlatIndex::build(MatrixView<float> base) {
-    data_ = Matrix<float>();
+    clear();
     add(base);
+}
+
+void FlatIndex::build_owned(Matrix<float>&& base) {
+    if (storage_ != Storage::F32) {
+        // Take ownership so the float32 copy is released as soon as it is converted.
+        const Matrix<float> owned = std::move(base);
+        return build(owned.view());
+    }
+    check_dim(base.dim(), "flat build");
+    clear();
+    f32_ = std::move(base);
+    rows_ = f32_.rows();
+    if (metric() == Metric::Cosine) normalize_rows(f32_);
+    compute_norms(0);
 }
 
 void FlatIndex::add(MatrixView<float> vectors) {
     if (vectors.rows == 0) return;
     check_dim(vectors.dim, "flat add");
-    const std::size_t first = data_.rows();
-    data_.append(vectors);
-    if (metric() == Metric::Cosine) {
-        for (std::size_t i = first; i < data_.rows(); ++i) normalize(data_.row(i), dim());
+    const std::size_t first = rows_, d = dim();
+    if (storage_ == Storage::F32) {
+        f32_.append(vectors);
+        if (metric() == Metric::Cosine)
+            for (std::size_t i = first; i < f32_.rows(); ++i) normalize(f32_.row(i), d);
+    } else {
+        f16_.resize((first + vectors.rows) * d);
+        std::vector<float> tmp(d);
+        for (std::size_t r = 0; r < vectors.rows; ++r) {
+            std::copy_n(vectors.row(r), d, tmp.begin());
+            if (metric() == Metric::Cosine) normalize(tmp.data(), d);
+            half_t* out = f16_.data() + (first + r) * d;
+            for (std::size_t j = 0; j < d; ++j) out[j] = float_to_half(tmp[j]);
+        }
+    }
+    rows_ = first + vectors.rows;
+    compute_norms(first);
+}
+
+void FlatIndex::compute_norms(std::size_t first) {
+    const std::size_t d = dim();
+    norms_.resize(rows_);
+    for (std::size_t i = first; i < rows_; ++i) {
+        norms_[i] = storage_ == Storage::F32 ? kernels::dot_scalar(f32_.row(i), f32_.row(i), d) : [&] {
+            float s = 0;
+            const half_t* x = f16_.data() + i * d;
+            for (std::size_t j = 0; j < d; ++j) s += load_float(x[j]) * load_float(x[j]);
+            return s;
+        }();
     }
 }
 
-SearchResult FlatIndex::search(MatrixView<float> queries, std::size_t k, const SearchParams& params) const {
-    params.params.require_all_used("flat search");
+SearchResult FlatIndex::search(MatrixView<float> queries, std::size_t k, const SearchParams& sp) const {
+    const Params& p = sp.params;
+    const auto strategy = parse_strategy(p.get_string("strategy", "query"));
+    const auto topk = parse_topk_mode(p.get_string("topk", "heap"));
+    Kernel kernel = best_kernel();
+    if (strategy != Strategy::Gemm) kernel = parse_kernel(p.get_string("kernel", std::string(to_string(best_kernel()))));
+    const std::size_t elem = storage_ == Storage::F32 ? sizeof(float) : sizeof(half_t);
+    std::size_t qblock = 0, dblock = 0;
+    bool blas_multi = false;
+    if (strategy == Strategy::Blocked || strategy == Strategy::Gemm) {
+        qblock = p.get_size("qblock", 64);
+        // Default base block: 256 KiB, small enough to stay in the core's L2 slice.
+        dblock = p.get_size("dblock", std::max<std::size_t>(64, (256 * 1024) / (dim() * elem)));
+        if (qblock == 0 || dblock == 0) throw std::invalid_argument("flat search: qblock and dblock must be > 0");
+        if (topk == TopKMode::Select)
+            throw std::invalid_argument("flat search: topk=select keeps every candidate, use it with query or database");
+    }
+    if (strategy == Strategy::Gemm) {
+        const auto blas = p.get_string("blas", "single");
+        if (blas != "single" && blas != "multi") throw std::invalid_argument("flat search: blas must be single or multi");
+        blas_multi = blas == "multi";
+    }
+    p.require_all_used("flat search");
     check_dim(queries.dim, "flat search");
-    SearchResult result(queries.rows, k);
-    if (k == 0 || queries.rows == 0) return result;
 
-    const std::size_t d = dim();
-    const std::size_t n = data_.rows();
-    const Metric m = metric();
-    parallel_for(queries.rows, params.threads, [&](std::size_t q) {
-        const float* query = queries.row(q);
-        std::vector<float> normalized;
-        if (m == Metric::Cosine) {
-            normalized.assign(query, query + d);
-            normalize(normalized.data(), d);
-            query = normalized.data();
-        }
-        TopK top(k);
-        for (std::size_t i = 0; i < n; ++i) top.push(distance(m, query, data_.row(i), d), static_cast<label_t>(i));
-        top.write_sorted(result.distances_row(q), result.labels_row(q));
-    });
+    SearchResult result(queries.rows, k);
+    if (k == 0 || queries.rows == 0 || rows_ == 0) return result;
+
+    Matrix<float> normalized;
+    if (metric() == Metric::Cosine) {
+        normalized = Matrix<float>(queries.rows, queries.dim,
+                                   std::vector<float>(queries.data, queries.data + queries.rows * queries.dim));
+        normalize_rows(normalized);
+        queries = normalized.view();
+    }
+
+    const Job job{queries, k, rows_, dim(), sp.threads, qblock, dblock, blas_multi, norms_.data(), &result};
+    auto run = [&](const auto* base) {
+        using T = std::remove_cv_t<std::remove_pointer_t<decltype(base)>>;
+        with_bool(metric() == Metric::L2, [&](auto l2) {
+            constexpr bool L2 = decltype(l2)::value;
+            with_topk(topk, [&](auto collector_type) {
+                using C = typename decltype(collector_type)::type;
+                constexpr bool select = std::is_same_v<C, TopKSelect>;  // rejected above for blocked/gemm
+                if (strategy == Strategy::Gemm) {
+                    if constexpr (!select) search_gemm<L2, T, C>(base, job);
+                    return;
+                }
+                with_kernel(kernel, [&](auto kern) {
+                    constexpr Kernel K = decltype(kern)::value;
+                    if (strategy == Strategy::Query) search_by_query<K, L2, T, C>(base, job);
+                    else if (strategy == Strategy::Database) search_by_database<K, L2, T, C>(base, job);
+                    else if constexpr (!select) search_blocked<K, L2, T, C>(base, job);
+                });
+            });
+        });
+    };
+    if (storage_ == Storage::F32) run(f32_.data());
+    else run(f16_.data());
     return result;
 }
 
 void FlatIndex::save_payload(BinaryWriter& out) const {
-    out.pod(static_cast<std::uint64_t>(data_.rows()));
-    out.array(data_.data(), data_.rows() * data_.dim());
+    out.pod(static_cast<std::uint64_t>(rows_));
+    if (storage_ == Storage::F32) out.array(f32_.data(), rows_ * dim());
+    else out.array(f16_.data(), rows_ * dim());
 }
 
 void FlatIndex::load_payload(BinaryReader& in) {
+    clear();
     const auto rows = static_cast<std::size_t>(in.pod<std::uint64_t>());
-    Matrix<float> data(rows, dim());
-    in.array(data.data(), rows * dim());
-    data_ = std::move(data);
+    if (storage_ == Storage::F32) {
+        Matrix<float> data(rows, dim());
+        in.array(data.data(), rows * dim());
+        f32_ = std::move(data);
+    } else {
+        f16_.resize(rows * dim());
+        in.array(f16_.data(), rows * dim());
+    }
+    rows_ = rows;
+    compute_norms(0);
 }
 
 }  // namespace vs

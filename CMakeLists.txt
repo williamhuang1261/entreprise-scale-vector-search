@@ -34,6 +34,8 @@ add_library(vs_core STATIC
     src/core/flat_index.cpp
     src/core/index.cpp
     src/core/io.cpp
+    src/core/kernels.cpp
+    src/core/membw.cpp
     src/core/metrics.cpp
     src/core/parallel.cpp
     src/core/params.cpp
@@ -41,6 +43,10 @@ add_library(vs_core STATIC
     src/core/system.cpp)
 target_include_directories(vs_core PUBLIC include)
 target_link_libraries(vs_core PUBLIC Threads::Threads)
+if(APPLE)
+    # BLAS (cblas_sgemm) for the flat index's gemm strategy; runs on the matrix units.
+    target_link_libraries(vs_core PUBLIC "-framework Accelerate")
+endif()
 target_compile_definitions(vs_core PRIVATE VS_GIT_COMMIT="${VS_GIT_COMMIT}")
 target_compile_options(vs_core PUBLIC -Wall -Wextra -Wpedantic)
 if(VS_NATIVE)
@@ -68,6 +74,7 @@ if(VS_BUILD_TESTS)
         tests/test_distance_topk.cpp
         tests/test_flat_index.cpp
         tests/test_io.cpp
+        tests/test_kernels.cpp
         tests/test_metrics.cpp
         tests/test_params.cpp
         src/cli/args.cpp

@@ -1,5 +1,6 @@
 // vsearch: command-line entry point for building, searching and benchmarking indexes.
 
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
@@ -10,6 +11,7 @@
 #include "vs/dataset.hpp"
 #include "vs/index.hpp"
 #include "vs/io.hpp"
+#include "vs/membw.hpp"
 #include "vs/metrics.hpp"
 #include "vs/parallel.hpp"
 #include "vs/synthetic.hpp"
@@ -36,10 +38,12 @@ commands:
       [--k=100] [--verify=N]   --verify re-checks N queries of the shipped ground truth
   build --dataset=NAME --index=TYPE --out=FILE [--build=k=v,...]
   search --dataset=NAME --index-file=FILE [--k=10] [--search=k=v,...]
+  membw [--size=2G] [--threads=1,4,10] [--repeats=5]
+                               streaming read bandwidth (the roofline for brute force)
   bench --dataset=NAME --index=TYPE  full benchmark: recall, QPS, latency, memory
       [--build=k=v,...]        index build parameters
       [--search=k=v1|v2,...]   search parameter sweep (cartesian product)
-      [--k=10] [--repeats=3] [--warmup=1] [--latency-queries=1000]
+      [--k=10] [--repeats=3] [--warmup=1] [--latency-queries=1000] [--latency-threads=1]
       [--qos=default|interactive|background] [--save-index=FILE] [--index-file=FILE]
       [--csv=results/<dataset>.csv] [--jsonl=FILE] [--no-csv]
 
@@ -190,6 +194,26 @@ int cmd_build(const Args& args) {
     return 0;
 }
 
+int cmd_membw(const Args& args) {
+    const auto bytes = args.get_size("size", 2'000'000'000);
+    const auto repeats = args.get_size("repeats", 5);
+    const auto list = args.get("threads", "1,2,4,6,8,10");
+    args.finish();
+    std::cout << "streaming read bandwidth over " << vs::format_bytes(static_cast<double>(bytes)) << "\n"
+              << "threads  best GB/s  mean GB/s\n";
+    std::size_t start = 0;
+    while (start <= list.size()) {
+        const auto comma = list.find(',', start);
+        const auto item = list.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+        const auto r = vs::measure_read_bandwidth(bytes, std::stoul(item), repeats);
+        std::printf("%7zu  %9.1f  %9.1f\n", r.threads, r.best_gbps, r.mean_gbps);
+        std::fflush(stdout);
+        if (comma == std::string::npos) break;
+        start = comma + 1;
+    }
+    return 0;
+}
+
 int cmd_bench(const Args& args, bool quick) {
     const auto name = require(args, "dataset");
     const auto options = load_options(args, true);
@@ -209,6 +233,8 @@ int cmd_bench(const Args& args, bool quick) {
         o.repeats = args.get_size("repeats", o.repeats);
         o.warmup = args.get_size("warmup", o.warmup);
         o.latency_queries = args.get_size("latency-queries", o.latency_queries);
+        o.latency_threads = args.get_size("latency-threads", o.latency_threads);
+        o.release_base = true;  // the CLI never needs the base vectors after the build
         o.qos = args.get("qos", o.qos);
         if (args.has("save-index")) o.save_index = fs::path(args.get("save-index"));
     }
@@ -222,9 +248,10 @@ int cmd_bench(const Args& args, bool quick) {
 #if !defined(__OPTIMIZE__)
     std::cerr << "warning: this is an unoptimized build; timings are not meaningful (use -DCMAKE_BUILD_TYPE=Release)\n";
 #endif
-    const auto ds = vs::load_dataset(dir, name, options);
+    auto ds = vs::load_dataset(dir, name, options);
+    const std::size_t n = ds.base.rows(), dim = ds.base.dim();
     const auto rows = vs::run_benchmark(ds, o);
-    std::cout << "\n" << ds.name << "  n=" << ds.base.rows() << "  dim=" << ds.base.dim() << "  nq=" << ds.queries.rows()
+    std::cout << "\n" << ds.name << "  n=" << n << "  dim=" << dim << "  nq=" << ds.queries.rows()
               << "  k=" << o.k << "  threads=" << vs::resolve_threads(o.threads) << "\n\n"
               << vs::format_table(rows);
     if (!quick && !no_csv) {
@@ -257,6 +284,7 @@ int main(int argc, char** argv) {
         if (command == "build") return cmd_build(args);
         if (command == "search") return cmd_bench(args, true);
         if (command == "bench") return cmd_bench(args, false);
+        if (command == "membw") return cmd_membw(args);
         std::cerr << "unknown command '" << command << "'\n\n" << kUsage;
         return 1;
     } catch (const std::exception& e) {

@@ -21,7 +21,9 @@ struct BenchOptions {
     std::size_t threads = 0;            ///< build + throughput threads, 0 = all
     std::size_t repeats = 3;            ///< timed throughput runs per search config
     std::size_t warmup = 1;             ///< untimed runs before timing (first one gives recall)
-    std::size_t latency_queries = 1000; ///< single-threaded one-at-a-time queries, 0 = skip
+    std::size_t latency_queries = 1000; ///< one-at-a-time queries, 0 = skip
+    std::size_t latency_threads = 1;    ///< threads per latency query (strategy=database uses them)
+    bool release_base = false;          ///< move the base vectors into the index (no copy; empties dataset.base)
     std::string qos = "default";        ///< macOS QoS class for the benchmark threads
     std::optional<std::filesystem::path> save_index;  ///< also measure on-disk size
     std::filesystem::path index_file;   ///< if set, load this index instead of building
@@ -31,7 +33,7 @@ struct BenchOptions {
 struct BenchRow {
     std::string timestamp, git_commit, cpu, qos;
     std::string dataset, metric, index_type, build_params, search_params;
-    std::size_t n = 0, dim = 0, nq = 0, k = 0, threads = 0, repeats = 0;
+    std::size_t n = 0, dim = 0, nq = 0, k = 0, threads = 0, latency_threads = 1, repeats = 0;
     double build_seconds = 0;
     std::size_t index_bytes = 0, disk_bytes = 0, rss_bytes = 0, peak_rss_bytes = 0;
     std::map<std::size_t, double> recall;  ///< recall@r for r in {1, 10, 100} with r <= k
@@ -41,7 +43,8 @@ struct BenchRow {
 };
 
 /// Build (or load) the index once, then measure every search configuration.
-std::vector<BenchRow> run_benchmark(const Dataset& dataset, const BenchOptions& options, bool verbose = true);
+/// With options.release_base the base vectors are moved into the index.
+std::vector<BenchRow> run_benchmark(Dataset& dataset, const BenchOptions& options, bool verbose = true);
 
 /// Append rows to a CSV file, writing the header when the file is new.
 void append_csv(const std::filesystem::path& path, const std::vector<BenchRow>& rows);

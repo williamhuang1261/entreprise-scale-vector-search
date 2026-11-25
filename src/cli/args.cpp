@@ -38,12 +38,12 @@ std::size_t Args::get_size(const std::string& key, std::size_t fallback) const {
     if (value == "all") return kAllRows;
     try {
         std::size_t consumed = 0;
-        // Accept 1e6 / 10k / 1M style shorthands for sizes.
+        // Accept 1e6 / 10k / 1M / 2G style shorthands for sizes.
         double v = std::stod(value, &consumed);
         const auto suffix = value.substr(consumed);
         if (suffix == "k" || suffix == "K") v *= 1e3;
         else if (suffix == "m" || suffix == "M") v *= 1e6;
-        else if (suffix == "b" || suffix == "B") v *= 1e9;
+        else if (suffix == "b" || suffix == "B" || suffix == "g" || suffix == "G") v *= 1e9;
         else if (!suffix.empty()) throw std::invalid_argument("suffix");
         if (v < 0) throw std::invalid_argument("negative");
         return static_cast<std::size_t>(v);

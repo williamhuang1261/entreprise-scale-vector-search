@@ -25,7 +25,7 @@ Dataset small_dataset(const std::filesystem::path& dir) {
 
 TEST_CASE("flat benchmark reports perfect recall and writes CSV/JSONL") {
     TempDir tmp;
-    const auto ds = small_dataset(tmp.path());
+    auto ds = small_dataset(tmp.path());
     BenchOptions o;
     o.k = 10;
     o.repeats = 2;
@@ -38,7 +38,7 @@ TEST_CASE("flat benchmark reports perfect recall and writes CSV/JSONL") {
     CHECK_FALSE(rows[0].recall.contains(100));
     CHECK(rows[0].qps_runs.size() == 2);
     CHECK(rows[0].qps_mean > 0);
-    CHECK(rows[0].disk_bytes > rows[0].index_bytes);
+    CHECK(rows[0].disk_bytes > ds.base.rows() * ds.base.dim() * sizeof(float));  // vectors + header
     CHECK(rows[0].latency.p50_ms > 0);
 
     const auto csv = tmp.path() / "out.csv";
@@ -59,11 +59,25 @@ TEST_CASE("flat benchmark reports perfect recall and writes CSV/JSONL") {
     from_file.index_file = tmp.path() / "flat.vsi";
     from_file.latency_queries = 0;
     CHECK(run_benchmark(ds, from_file, false)[0].recall.at(10) == Catch::Approx(1.0));
+
+    // Moving the base set into the index gives the same recall and empties the dataset.
+    BenchOptions moved;
+    moved.repeats = 1;
+    moved.latency_queries = 3;
+    moved.latency_threads = 2;
+    moved.release_base = true;
+    moved.search_spec = "strategy=database|gemm";
+    const auto moved_rows = run_benchmark(ds, moved, false);
+    REQUIRE(moved_rows.size() == 2);
+    CHECK(moved_rows[0].n == 1000);
+    CHECK(moved_rows[0].latency_threads == 2);
+    CHECK(moved_rows[1].recall.at(10) > 0.99);
+    CHECK(ds.base.empty());
 }
 
 TEST_CASE("benchmark validates its inputs") {
     TempDir tmp;
-    const auto ds = small_dataset(tmp.path());
+    auto ds = small_dataset(tmp.path());
     BenchOptions o;
     o.k = 50;  // deeper than the ground truth
     CHECK_THROWS(run_benchmark(ds, o, false));

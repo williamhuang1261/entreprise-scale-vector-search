@@ -62,6 +62,7 @@ std::vector<std::tuple<std::string, std::string, bool>> fields(const BenchRow& r
         {"nq", std::to_string(r.nq), false},
         {"k", std::to_string(r.k), false},
         {"threads", std::to_string(r.threads), false},
+        {"latency_threads", std::to_string(r.latency_threads), false},
         {"repeats", std::to_string(r.repeats), false},
         {"build_s", fmt(r.build_seconds), false},
         {"index_bytes", std::to_string(r.index_bytes), false},
@@ -90,7 +91,7 @@ std::vector<std::tuple<std::string, std::string, bool>> fields(const BenchRow& r
 
 }  // namespace
 
-std::vector<BenchRow> run_benchmark(const Dataset& ds, const BenchOptions& o, bool verbose) {
+std::vector<BenchRow> run_benchmark(Dataset& ds, const BenchOptions& o, bool verbose) {
     auto log = [&](const std::string& msg) {
         if (verbose) std::cerr << "[bench] " << msg << "\n";
     };
@@ -104,6 +105,7 @@ std::vector<BenchRow> run_benchmark(const Dataset& ds, const BenchOptions& o, bo
 
     set_thread_qos(o.qos);
     const auto sys = system_info();
+    const std::size_t n = ds.base.rows(), dim = ds.base.dim();
 
     std::unique_ptr<Index> index;
     double build_seconds = 0;
@@ -111,19 +113,20 @@ std::vector<BenchRow> run_benchmark(const Dataset& ds, const BenchOptions& o, bo
         Timer t;
         index = load_index(o.index_file, o.threads);
         log("loaded " + std::string(index->type()) + " index from " + o.index_file.string() + " in " + fmt(t.seconds(), 2) + " s");
-        if (index->dim() != ds.base.dim() || index->metric() != ds.metric)
+        if (index->dim() != dim || index->metric() != ds.metric)
             throw std::invalid_argument("bench: index file does not match the dataset dimension/metric");
     } else {
-        IndexConfig config{ds.metric, ds.base.dim(), o.threads, Params::parse(o.build_spec)};
+        IndexConfig config{ds.metric, dim, o.threads, Params::parse(o.build_spec)};
         Timer t;
         index = make_index(o.index_type, config);
-        index->build(ds.base);
+        if (o.release_base) index->build_owned(std::move(ds.base));
+        else index->build(ds.base);
         build_seconds = t.seconds();
-        log("built " + o.index_type + " over " + std::to_string(ds.base.rows()) + " vectors in " + fmt(build_seconds, 2) + " s");
+        log("built " + o.index_type + " over " + std::to_string(n) + " vectors in " + fmt(build_seconds, 2) + " s");
     }
-    if (index->size() != ds.base.rows())
+    if (index->size() != n)
         throw std::invalid_argument("bench: index holds " + std::to_string(index->size()) + " vectors, dataset has " +
-                                    std::to_string(ds.base.rows()));
+                                    std::to_string(n));
 
     std::size_t disk_bytes = 0;
     if (o.save_index) {
@@ -145,11 +148,12 @@ std::vector<BenchRow> run_benchmark(const Dataset& ds, const BenchOptions& o, bo
         row.index_type = std::string(index->type());
         row.build_params = index->config().params.to_string();
         row.search_params = sp.to_string();
-        row.n = ds.base.rows();
-        row.dim = ds.base.dim();
+        row.n = n;
+        row.dim = dim;
         row.nq = ds.queries.rows();
         row.k = o.k;
         row.threads = resolve_threads(o.threads);
+        row.latency_threads = resolve_threads(o.latency_threads);
         row.repeats = o.repeats;
         row.build_seconds = build_seconds;
         row.index_bytes = index->memory_bytes();
@@ -170,10 +174,10 @@ std::vector<BenchRow> run_benchmark(const Dataset& ds, const BenchOptions& o, bo
             if (depth <= o.k) row.recall[depth] = recall_at_k(result, ds.groundtruth, depth);
         }
 
-        // Latency: one query at a time on a single thread, as an online service would see it.
+        // Latency: one query at a time, as an online service would see it.
         const std::size_t lq = std::min(o.latency_queries, ds.queries.rows());
         if (lq > 0) {
-            SearchParams single{1, sp};
+            SearchParams single{o.latency_threads, sp};
             std::vector<double> seconds;
             seconds.reserve(lq);
             const auto view = ds.queries.view();

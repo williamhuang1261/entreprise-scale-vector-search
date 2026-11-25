@@ -25,16 +25,17 @@ inline std::size_t resolve_threads(std::size_t requested) {
     return hw == 0 ? 1 : hw;
 }
 
-/// Run f(i) for i in [0, n) on `threads` threads, handing out chunks of `grain`
-/// indices dynamically (so fast P-cores take more work than slow E-cores).
-/// The first exception thrown by a worker is rethrown on the calling thread.
+/// Split [0, n) into chunks of `grain` indices handed out dynamically (so fast
+/// performance cores take more work than efficiency cores) and run f(begin, end)
+/// on up to `threads` threads. The first exception thrown by a worker is rethrown
+/// on the calling thread.
 template <typename F>
-void parallel_for(std::size_t n, std::size_t threads, F&& f, std::size_t grain = 1) {
+void parallel_chunks(std::size_t n, std::size_t threads, std::size_t grain, F&& f) {
     if (n == 0) return;
     grain = std::max<std::size_t>(grain, 1);
     threads = std::min(resolve_threads(threads), (n + grain - 1) / grain);
     if (threads <= 1) {
-        for (std::size_t i = 0; i < n; ++i) f(i);
+        for (std::size_t begin = 0; begin < n; begin += grain) f(begin, std::min(n, begin + grain));
         return;
     }
 
@@ -48,8 +49,7 @@ void parallel_for(std::size_t n, std::size_t threads, F&& f, std::size_t grain =
             while (true) {
                 const std::size_t begin = next.fetch_add(grain, std::memory_order_relaxed);
                 if (begin >= n) break;
-                const std::size_t end = std::min(n, begin + grain);
-                for (std::size_t i = begin; i < end; ++i) f(i);
+                f(begin, std::min(n, begin + grain));
             }
         } catch (...) {
             std::lock_guard lock(error_mutex);
@@ -69,6 +69,14 @@ void parallel_for(std::size_t n, std::size_t threads, F&& f, std::size_t grain =
     worker();
     for (auto& th : pool) th.join();
     if (error) std::rethrow_exception(error);
+}
+
+/// Run f(i) for i in [0, n) on `threads` threads, `grain` indices per chunk.
+template <typename F>
+void parallel_for(std::size_t n, std::size_t threads, F&& f, std::size_t grain = 1) {
+    parallel_chunks(n, threads, grain, [&](std::size_t begin, std::size_t end) {
+        for (std::size_t i = begin; i < end; ++i) f(i);
+    });
 }
 
 /// macOS quality-of-service class for the calling thread, also applied to parallel_for workers.

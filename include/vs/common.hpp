@@ -5,6 +5,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace vs {
@@ -37,6 +38,23 @@ public:
     Matrix(std::size_t rows, std::size_t dim, std::vector<T> data)
         : rows_(rows), dim_(dim), data_(std::move(data)) {
         if (data_.size() != rows_ * dim_) throw std::invalid_argument("Matrix: data size != rows * dim");
+    }
+
+    Matrix(const Matrix&) = default;
+    Matrix& operator=(const Matrix&) = default;
+    /// A moved-from matrix is empty (0 x 0), never "n rows with no data".
+    Matrix(Matrix&& other) noexcept
+        : rows_(std::exchange(other.rows_, 0)), dim_(std::exchange(other.dim_, 0)), data_(std::move(other.data_)) {
+        other.data_.clear();
+    }
+    Matrix& operator=(Matrix&& other) noexcept {
+        if (this != &other) {
+            rows_ = std::exchange(other.rows_, 0);
+            dim_ = std::exchange(other.dim_, 0);
+            data_ = std::move(other.data_);
+            other.data_.clear();
+        }
+        return *this;
     }
 
     std::size_t rows() const { return rows_; }

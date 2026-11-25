@@ -1,3 +1,4 @@
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include "test_util.hpp"
@@ -96,4 +97,92 @@ TEST_CASE("indexes save, load and come out of the registry") {
     CHECK_THROWS(make_index("flat", {Metric::L2, 0, 0, {}}));
     CHECK_THROWS(load_index(tmp.path() / "missing.vsi"));
     CHECK_FALSE(list_indexes().empty());
+}
+
+namespace {
+double label_agreement(const SearchResult& a, const SearchResult& b) {
+    std::size_t same = 0;
+    for (std::size_t i = 0; i < a.labels.size(); ++i) same += a.labels[i] == b.labels[i];
+    return static_cast<double>(same) / static_cast<double>(a.labels.size());
+}
+}  // namespace
+
+TEST_CASE("every strategy, kernel and collector returns the exact neighbors") {
+    const auto base = vs::test::random_matrix(3000, 40, 21);
+    const auto queries = vs::test::random_matrix(37, 40, 22);  // not a multiple of any block size
+    for (auto metric : {Metric::L2, Metric::InnerProduct, Metric::Cosine}) {
+        FlatIndex index({metric, 40, 0, {}});
+        index.build(base);
+        const auto reference = index.search(queries, 10, {1, Params::parse("kernel=scalar")});
+        for (const char* spec : {"strategy=query,kernel=autovec", "strategy=query,kernel=neon,topk=buffer",
+                                 "strategy=query,topk=select", "strategy=database,topk=buffer",
+                                 "strategy=database,kernel=scalar,topk=select",
+                                 "strategy=blocked,qblock=5,dblock=128", "strategy=blocked,topk=buffer,dblock=1000"}) {
+            for (std::size_t threads : {1, 4}) {
+                INFO(spec << " threads=" << threads << " metric=" << to_string(metric));
+                const auto r = index.search(queries, 10, {threads, Params::parse(spec)});
+                // Reassociated sums can flip near-ties, so allow a tiny disagreement.
+                CHECK(label_agreement(r, reference) >= 0.99);
+            }
+        }
+        // GEMM computes L2 as |q|^2 + |x|^2 - 2 q.x, so rounding differs a little more.
+        for (const char* spec : {"strategy=gemm", "strategy=gemm,topk=buffer,qblock=7,dblock=500",
+                                 "strategy=gemm,blas=multi"}) {
+            INFO(spec);
+            const auto r = index.search(queries, 10, {4, Params::parse(spec)});
+            CHECK(label_agreement(r, reference) >= 0.98);
+            CHECK(r.distances[0] == Catch::Approx(reference.distances[0]).epsilon(1e-3).margin(1e-3));
+        }
+    }
+}
+
+TEST_CASE("fp16 storage halves memory and keeps recall high") {
+    const auto base = vs::test::random_matrix(2000, 64, 31);
+    const auto queries = vs::test::random_matrix(20, 64, 32);
+    FlatIndex f32({Metric::L2, 64, 0, {}});
+    FlatIndex f16({Metric::L2, 64, 0, Params::parse("storage=fp16")});
+    f32.build(base);
+    f16.build(base);
+    CHECK(f16.memory_bytes() < f32.memory_bytes() * 0.6);
+    const auto exact = f32.search(queries, 10, {});
+    for (const char* spec : {"", "strategy=gemm", "strategy=blocked,kernel=autovec"}) {
+        INFO(spec);
+        CHECK(label_agreement(f16.search(queries, 10, {0, Params::parse(spec)}), exact) >= 0.9);
+    }
+
+    vs::test::TempDir tmp;
+    f16.save(tmp.path() / "f16.vsi");
+    const auto loaded = load_index(tmp.path() / "f16.vsi");
+    CHECK(loaded->memory_bytes() == f16.memory_bytes());
+    CHECK(loaded->search(queries, 10, {}).labels == f16.search(queries, 10, {}).labels);
+}
+
+TEST_CASE("build_owned adopts the matrix and matches build") {
+    auto base = vs::test::random_matrix(500, 16, 41);
+    const auto queries = vs::test::random_matrix(5, 16, 42);
+    FlatIndex copied({Metric::Cosine, 16, 0, {}});
+    copied.build(base);
+    FlatIndex owned({Metric::Cosine, 16, 0, {}});
+    owned.build_owned(std::move(base));
+    CHECK(owned.size() == 500);
+    CHECK(owned.search(queries, 5, {}).labels == copied.search(queries, 5, {}).labels);
+    CHECK(base.empty());  // NOLINT(bugprone-use-after-move): moved-from matrices are defined to be empty
+
+    auto base16 = vs::test::random_matrix(500, 16, 43);
+    FlatIndex half({Metric::L2, 16, 0, Params::parse("storage=fp16")});
+    half.build_owned(std::move(base16));
+    CHECK(half.size() == 500);
+    CHECK(base16.empty());  // NOLINT(bugprone-use-after-move): the float32 copy is released after conversion
+}
+
+TEST_CASE("flat search parameter validation") {
+    FlatIndex index({Metric::L2, 8, 0, {}});
+    index.build(vs::test::random_matrix(100, 8));
+    const auto q = vs::test::random_matrix(2, 8, 5);
+    CHECK_THROWS(index.search(q, 3, {0, Params::parse("strategy=magic")}));
+    CHECK_THROWS(index.search(q, 3, {0, Params::parse("strategy=blocked,topk=select")}));
+    CHECK_THROWS(index.search(q, 3, {0, Params::parse("strategy=gemm,kernel=neon")}));  // gemm ignores kernel
+    CHECK_THROWS(index.search(q, 3, {0, Params::parse("strategy=query,qblock=4")}));    // only for blocked/gemm
+    CHECK_THROWS(index.search(q, 3, {0, Params::parse("strategy=blocked,dblock=0")}));
+    CHECK_THROWS(FlatIndex({Metric::L2, 8, 0, Params::parse("storage=int8")}));
 }

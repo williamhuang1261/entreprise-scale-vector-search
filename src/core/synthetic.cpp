@@ -4,6 +4,7 @@
 #include <stdexcept>
 
 #include "vs/dataset.hpp"
+#include "vs/flat_index.hpp"
 #include "vs/io.hpp"
 
 namespace vs {
@@ -53,10 +54,6 @@ Matrix<float> generate_vectors(const SyntheticSpec& spec, std::size_t rows, std:
 
 void write_synthetic_dataset(const std::filesystem::path& data_dir, const std::string& name,
                              const SyntheticSpec& spec, std::size_t gt_k, std::size_t threads) {
-    const auto base = generate_vectors(spec, spec.n, 1);
-    const auto queries = generate_vectors(spec, spec.nq, 2);
-    const auto gt = compute_groundtruth(base, queries, spec.metric, gt_k, threads);
-
     DatasetManifest m;
     m.dir = data_dir / name;
     m.name = name;
@@ -68,8 +65,19 @@ void write_synthetic_dataset(const std::filesystem::path& data_dir, const std::s
                     " dim=" + std::to_string(spec.dim) +
                     (spec.kind == "clustered" ? " clusters=" + std::to_string(spec.clusters) : "") +
                     " seed=" + std::to_string(spec.seed);
+
+    // Write the base set, then hand it to the exact index without a copy so that
+    // generating a dataset needs about 1x its size in memory, not 2x.
+    auto base = generate_vectors(spec, spec.n, 1);
     write_bin<float>(m.dir / m.base, base);
+    FlatIndex index({spec.metric, spec.dim, threads, {}});
+    index.build_owned(std::move(base));
+
+    const auto queries = generate_vectors(spec, spec.nq, 2);
     write_bin<float>(m.dir / m.queries, queries);
+    const auto result = index.search(queries, std::min(gt_k, spec.n), {threads, {}});
+    Matrix<std::int32_t> gt(queries.rows(), result.k);
+    for (std::size_t i = 0; i < result.labels.size(); ++i) gt.data()[i] = static_cast<std::int32_t>(result.labels[i]);
     write_bin<std::int32_t>(m.dir / m.groundtruth, gt);
     write_manifest(m);
 }

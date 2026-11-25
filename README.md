@@ -63,7 +63,8 @@ include/vs/        public headers of the core library
   common.hpp         Matrix / MatrixView containers
   distance.hpp       metrics (l2, ip, cosine) and reference distance kernels
   index.hpp          the Index interface, parameters, registry, save/load
-  flat_index.hpp     exact brute-force index (baseline + ground truth)
+  flat_index.hpp     exact brute-force index: strategies, top-k collectors, fp16
+  kernels.hpp        distance kernels (scalar, auto-vectorized, NEON; fp32/fp16)
   dataset.hpp        dataset manifests, loading, cached ground truth
   bench.hpp          benchmark harness (recall, QPS, latency, memory)
 src/core/          core library implementation (vs_core)
@@ -99,6 +100,11 @@ scripts/fetch_datasets.sh siftsmall sift glove-100 dbpedia-openai-100k
 ./build/vsearch bench --dataset=sift --index=flat --k=10 --max-queries=1000
 .venv/bin/python scripts/plot.py pareto results/sift.csv --out docs/figures/sift.png
 ```
+
+The flat index takes options for the experiments of Phase 1, for example
+`--build=storage=fp16 --search=strategy=gemm,topk=buffer` (the fastest batch configuration) or
+`--search=strategy=database --latency-threads=10` (the lowest single-query latency).
+`./build/vsearch membw` measures memory bandwidth, the ceiling for streaming scans.
 
 Use `--max-base=100k` to benchmark on a prefix of a dataset: exact ground truth for that
 subset is computed once and cached next to the dataset. `./build/vsearch help` lists every command.

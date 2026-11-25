@@ -64,6 +64,9 @@ public:
 
     /// Replace the contents with `base` (training included, for indexes that train).
     virtual void build(MatrixView<float> base) = 0;
+    /// Build from a matrix the caller gives up. Indexes that keep raw vectors can adopt
+    /// it instead of copying, halving peak memory. The default copies via build().
+    virtual void build_owned(Matrix<float>&& base) { build(base.view()); }
     /// Append vectors to an already built index.
     virtual void add(MatrixView<float> vectors) = 0;
     /// Search each query row.
