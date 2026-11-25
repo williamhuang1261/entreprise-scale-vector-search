@@ -8,6 +8,8 @@
 #include <stdexcept>
 
 #include "vs/parallel.hpp"
+#include "vs/stream.hpp"
+#include <future>
 #include "vs/system.hpp"
 
 namespace vs {
@@ -107,7 +109,7 @@ std::vector<BenchRow> run_benchmark(Dataset& ds, const BenchOptions& o, bool ver
 
     set_thread_qos(o.qos);
     const auto sys = system_info();
-    const std::size_t n = ds.base.rows(), dim = ds.base.dim();
+    const std::size_t n = ds.size(), dim = ds.dim();
 
     std::unique_ptr<Index> index;
     double build_seconds = 0;
@@ -121,8 +123,45 @@ std::vector<BenchRow> run_benchmark(Dataset& ds, const BenchOptions& o, bool ver
         IndexConfig config{ds.metric, dim, o.threads, Params::parse(o.build_spec)};
         Timer t;
         index = make_index(o.index_type, config);
-        if (o.release_base) index->build_owned(std::move(ds.base));
-        else index->build(ds.base);
+        if (ds.streamed()) {
+            // Streaming build: train on the first rows, then add the rest chunk by chunk while
+            // the next chunk downloads in the background. Only the index stays in memory.
+            if (!index->supports_streaming())
+                throw std::invalid_argument("bench: index type '" + o.index_type + "' cannot be built from a stream");
+            VectorStream stream(ds.base_stream, ds.base_rows);
+            auto next_chunk = [&](std::size_t rows) {
+                Matrix<float> chunk;
+                stream.read(chunk, rows);
+                return ds.truncate_dims ? truncate_columns(chunk, ds.truncate_dims) : chunk;
+            };
+            Matrix<float> first = next_chunk(std::min(o.stream_train, n));
+            index->train(first);
+            log("trained on the first " + std::to_string(first.rows()) + " streamed vectors in " + fmt(t.seconds(), 1) + " s");
+            index->reserve(n);
+            index->add(first);
+            first = Matrix<float>();
+            auto pending = std::async(std::launch::async, next_chunk, o.stream_chunk);
+            std::size_t done = index->size(), last_report = 0;
+            while (true) {
+                Matrix<float> chunk = pending.get();
+                if (chunk.rows() == 0) break;
+                pending = std::async(std::launch::async, next_chunk, o.stream_chunk);
+                index->add(chunk);
+                done += chunk.rows();
+                if (done - last_report >= n / 20 || done == n) {
+                    last_report = done;
+                    const double s = t.seconds();
+                    log("added " + std::to_string(done) + " / " + std::to_string(n) + " vectors, " +
+                        fmt(static_cast<double>(stream.bytes_read()) / s / 1e6, 1) + " MB/s, " + fmt(s, 0) + " s elapsed, ETA " +
+                        fmt(s / static_cast<double>(done) * static_cast<double>(n - done), 0) + " s, RSS " +
+                        format_bytes(static_cast<double>(current_rss_bytes())));
+                }
+            }
+        } else if (o.release_base) {
+            index->build_owned(std::move(ds.base));
+        } else {
+            index->build(ds.base);
+        }
         build_seconds = t.seconds();
         log("built " + o.index_type + " over " + std::to_string(n) + " vectors in " + fmt(build_seconds, 2) + " s");
     }

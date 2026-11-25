@@ -50,8 +50,13 @@ commands:
 common options:
   --data-dir=DIR     dataset root (default: $VS_DATA_DIR or ./data)
   --threads=N        worker threads, 0 = all (default 0)
-  --max-base=N       use only the first N base vectors (accepts 10k, 1M, ...)
+  --max-base=N       use only the first N base vectors (accepts 10k, 1M, ..., or all).
+                     Default: $VS_MAX_BASE if set, otherwise 10000
   --max-queries=N    use only the first N queries
+  --dims=N           keep the first N dimensions of every vector (Matryoshka truncation);
+                     recall is still measured against the full-dimension ground truth
+  --stream           bench: do not load the base set, stream it into the index
+                     (datasets with base_url= always stream) [--stream-train=1M] [--stream-chunk=1M]
 )";
 
 fs::path data_dir(const Args& args) {
@@ -68,10 +73,16 @@ std::string require(const Args& args, const std::string& key) {
 
 vs::LoadOptions load_options(const Args& args, bool need_groundtruth) {
     vs::LoadOptions o;
-    o.max_base = args.get_size("max-base", vs::kAllRows);
+    // Every run uses at most 10,000 base vectors unless told otherwise (--max-base or
+    // $VS_MAX_BASE; "all" lifts the cap).
+    o.max_base = args.get_size("max-base", vs::cli::default_max_base());
+    if (o.max_base != vs::kAllRows && !args.has("max-base"))
+        std::cerr << "[cap] using at most " << o.max_base << " base vectors (set --max-base=N or VS_MAX_BASE=N; 'all' for no cap)\n";
     o.max_queries = args.get_size("max-queries", vs::kAllRows);
     o.threads = args.get_size("threads", 0);
     o.compute_groundtruth = need_groundtruth;
+    o.dims = args.get_size("dims", 0);
+    o.stream = args.flag("stream");
     return o;
 }
 
@@ -98,7 +109,9 @@ int cmd_info(const Args& args) {
     for (const auto& m : datasets) {
         std::cout << "  " << m.name << "  metric=" << vs::to_string(m.metric);
         try {
-            std::cout << "  base=" << vs::count_rows(m.dir / m.base) << "  queries=" << vs::count_rows(m.dir / m.queries);
+            if (!m.base_url.empty()) std::cout << "  base=" << m.base_rows << " (streamed)";
+            else std::cout << "  base=" << std::min(vs::count_rows(m.dir / m.base), m.base_rows ? m.base_rows : vs::kAllRows);
+            std::cout << "  queries=" << vs::count_rows(m.dir / m.queries);
         } catch (const std::exception&) {
             std::cout << "  (files missing)";
         }
@@ -238,6 +251,8 @@ int cmd_bench(const Args& args, bool quick) {
         o.qos = args.get("qos", o.qos);
         if (args.has("save-index")) o.save_index = fs::path(args.get("save-index"));
         o.per_query = args.get("per-query");
+        o.stream_train = args.get_size("stream-train", o.stream_train);
+        o.stream_chunk = args.get_size("stream-chunk", o.stream_chunk);
     }
     const bool no_csv = !quick && args.flag("no-csv");
     const fs::path csv = quick ? fs::path() : fs::path(args.get("csv", "results/" + name + ".csv"));
@@ -250,7 +265,7 @@ int cmd_bench(const Args& args, bool quick) {
     std::cerr << "warning: this is an unoptimized build; timings are not meaningful (use -DCMAKE_BUILD_TYPE=Release)\n";
 #endif
     auto ds = vs::load_dataset(dir, name, options);
-    const std::size_t n = ds.base.rows(), dim = ds.base.dim();
+    const std::size_t n = ds.size(), dim = ds.dim();
     const auto rows = vs::run_benchmark(ds, o);
     std::cout << "\n" << ds.name << "  n=" << n << "  dim=" << dim << "  nq=" << ds.queries.rows()
               << "  k=" << o.k << "  threads=" << vs::resolve_threads(o.threads) << "\n\n"

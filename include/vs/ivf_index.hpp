@@ -47,7 +47,7 @@ protected:
     void load_payload(BinaryReader& in) override;
 
 private:
-    void train(MatrixView<float> base);
+    void train_clusters(MatrixView<float> base);
     void insert(MatrixView<float> vectors);  // vectors already normalized for cosine
     void make_quantizer();
 

@@ -8,8 +8,10 @@
 #include "vs/flat_index.hpp"
 #include "vs/hnsw_index.hpp"
 #include "vs/ivf_index.hpp"
+#include "vs/ivfpq_index.hpp"
 #include "vs/kdtree_index.hpp"
 #include "vs/lsh_index.hpp"
+#include "vs/quant_index.hpp"
 #include "vs/vamana_index.hpp"
 
 namespace vs {
@@ -50,6 +52,12 @@ void register_builtin_indexes(Registry& r) {
         [](const IndexConfig& c) { return std::make_unique<HnswIndex>(c); });
     add({"vamana", "Vamana graph (DiskANN): single layer, RobustPrune, medoid entry", "R, L, alpha, passes, seed", "ef"},
         [](const IndexConfig& c) { return std::make_unique<VamanaIndex>(c); });
+    add({"quant", "Brute force over compressed codes (SQ, binary, PQ, OPQ, RaBitQ, 4-bit fast-scan), optional re-rank",
+         "q=sq8|sq4|bin|pq|opq|rabitq, M, nbits=8|4, iterations, opq_iters, train_size, keep_raw, seed", "rerank"},
+        [](const IndexConfig& c) { return std::make_unique<QuantIndex>(c); });
+    add({"ivfpq", "Inverted file with product-quantized residuals (IVF-PQ), streaming builds",
+         "nlist, M, nbits=8|4, train_size, iterations, pq_iterations, keep_raw, seed", "nprobe, rerank"},
+        [](const IndexConfig& c) { return std::make_unique<IvfPqIndex>(c); });
 }
 
 Registry& registry() {
@@ -67,6 +75,10 @@ void Index::check_dim(std::size_t dim, std::string_view what) const {
         throw std::invalid_argument(std::string(what) + ": dimension " + std::to_string(dim) +
                                     " does not match index dimension " + std::to_string(config_.dim));
     }
+}
+
+void Index::train(MatrixView<float>) {
+    throw std::invalid_argument("index type '" + std::string(type()) + "' does not support streaming builds");
 }
 
 void Index::save(const std::filesystem::path& path) const {

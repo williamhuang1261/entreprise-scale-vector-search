@@ -1,5 +1,6 @@
 #include "args.hpp"
 
+#include <cstdlib>
 #include <limits>
 #include <stdexcept>
 
@@ -32,21 +33,35 @@ std::string Args::get(const std::string& key, const std::string& fallback) const
     return it == options_.end() ? fallback : it->second;
 }
 
+std::size_t parse_size(const std::string& value) {
+    if (value == "all") return kAllRows;
+    std::size_t consumed = 0;
+    // Accept 1e6 / 10k / 1M / 2G style shorthands for sizes.
+    double v = std::stod(value, &consumed);
+    const auto suffix = value.substr(consumed);
+    if (suffix == "k" || suffix == "K") v *= 1e3;
+    else if (suffix == "m" || suffix == "M") v *= 1e6;
+    else if (suffix == "b" || suffix == "B" || suffix == "g" || suffix == "G") v *= 1e9;
+    else if (!suffix.empty()) throw std::invalid_argument("suffix");
+    if (v < 0) throw std::invalid_argument("negative");
+    return static_cast<std::size_t>(v);
+}
+
+std::size_t default_max_base() {
+    const char* env = std::getenv("VS_MAX_BASE");
+    if (env == nullptr || *env == '\0') return kDefaultMaxBase;
+    try {
+        return parse_size(env);
+    } catch (const std::exception&) {
+        throw std::invalid_argument(std::string("VS_MAX_BASE expects a size or 'all', got '") + env + "'");
+    }
+}
+
 std::size_t Args::get_size(const std::string& key, std::size_t fallback) const {
     const auto value = get(key);
     if (value.empty()) return fallback;
-    if (value == "all") return kAllRows;
     try {
-        std::size_t consumed = 0;
-        // Accept 1e6 / 10k / 1M / 2G style shorthands for sizes.
-        double v = std::stod(value, &consumed);
-        const auto suffix = value.substr(consumed);
-        if (suffix == "k" || suffix == "K") v *= 1e3;
-        else if (suffix == "m" || suffix == "M") v *= 1e6;
-        else if (suffix == "b" || suffix == "B" || suffix == "g" || suffix == "G") v *= 1e9;
-        else if (!suffix.empty()) throw std::invalid_argument("suffix");
-        if (v < 0) throw std::invalid_argument("negative");
-        return static_cast<std::size_t>(v);
+        return parse_size(value);
     } catch (const std::exception&) {
         throw std::invalid_argument("option --" + key + " expects a non-negative size, got '" + value + "'");
     }

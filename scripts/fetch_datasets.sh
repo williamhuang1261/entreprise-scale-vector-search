@@ -22,6 +22,8 @@ usage: $0 <dataset>...
   sift                  1M x 128 SIFT, 10K queries (~500 MB) - the classic baseline
   glove-25 | glove-100  1.18M GloVe word vectors, angular, 10K queries (~120 / ~460 MB)
   dbpedia-openai-100k   99K OpenAI text-embedding-3-large (1536d), 1K held-out queries (~1.6 GB incl. download)
+  bigann-10m            first 10M of BIGANN-1B (128-d uint8). Only queries + ground truth are downloaded (~10 MB);
+  bigann-100m           the base vectors are streamed from the server during each build (1.3 / 12.8 GB)
 
 Python converters need: python3 -m venv .venv && .venv/bin/pip install -r scripts/requirements.txt
 USAGE
@@ -82,6 +84,23 @@ dbpedia() {
     cleanup "${files[@]}"
 }
 
+bigann() {  # bigann <millions>
+    local m="$1" name="bigann-${1}m" out="$DATA/bigann-${1}m"
+    local base_url="https://dl.fbaipublicfiles.com/billion-scale-ann-benchmarks"
+    if [[ -f "$out/dataset.ini" ]]; then echo "$name: already present"; return; fi
+    echo "$name:"
+    fetch "$base_url/bigann/query.public.10K.u8bin" "$out/query.u8bin"
+    fetch "$base_url/GT_${m}M/bigann-${m}M" "$out/groundtruth.ibin"  # ids (then distances) for the first ${m}M
+    cat > "$out/dataset.ini" <<INI
+description=BIGANN (SIFT1B) first ${m}M, streamed from the big-ann-benchmarks server
+metric=l2
+base_url=$base_url/bigann/base.1B.u8bin
+base_rows=${m}000000
+queries=query.u8bin
+groundtruth=groundtruth.ibin
+INI
+}
+
 [[ $# -gt 0 ]] || { usage; exit 1; }
 for dataset in "$@"; do
     case "$dataset" in
@@ -90,6 +109,8 @@ for dataset in "$@"; do
         glove-25) glove 25 ;;
         glove-100) glove 100 ;;
         dbpedia-openai-100k) dbpedia ;;
+        bigann-10m) bigann 10 ;;
+        bigann-100m) bigann 100 ;;
         -h|--help) usage ;;
         *) echo "unknown dataset '$dataset'"; usage; exit 1 ;;
     esac

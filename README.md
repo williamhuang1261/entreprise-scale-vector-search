@@ -71,6 +71,10 @@ include/vs/        public headers of the core library
   lsh_index.hpp      locality-sensitive hashing (SimHash / p-stable, multi-probe)
   hnsw_index.hpp     HNSW graph (with single-layer and k-NN-edge ablations)
   vamana_index.hpp   Vamana graph (DiskANN), RobustPrune with alpha
+  quantizers.hpp     SQ, binary, PQ (8-bit and 4-bit fast-scan), OPQ, RaBitQ
+  quant_index.hpp    brute force over compressed codes, optional re-ranking
+  ivfpq_index.hpp    IVF-PQ with streaming builds (100M vectors in 6.3 GiB)
+  stream.hpp         chunked reading of vectors from files or HTTP(S) URLs
   dataset.hpp        dataset manifests, loading, cached ground truth
   bench.hpp          benchmark harness (recall, QPS, latency, memory)
 src/core/          core library implementation (vs_core)
@@ -118,9 +122,14 @@ Approximate indexes are swept the same way, e.g.
 recall, throughput, latency, distances computed per query and index statistics. The measured
 performance of each method is summarized in [docs/methods](docs/methods/README.md).
 
-The experiment scripts (`scripts/phaseN_experiments.sh`) take adjustable dataset sizes for quick
-runs: `VS_MAX_BASE=10000 VS_MAX_QUERIES=200 scripts/phase3_experiments.sh glove`. Capped runs write
-to `results/n<base>-q<queries>/` and never mix with full-size results.
+**Runs use at most 10,000 base vectors by default.** Change it with `--max-base=N` or
+`VS_MAX_BASE=N` (`all` removes the cap), for `vsearch` and for the experiment scripts alike:
+`VS_MAX_BASE=100000 scripts/phase4_experiments.sh codes`. Capped runs write to
+`results/n<base>-q<queries>/` and never mix with full-size results.
+
+Datasets whose manifest has `base_url=` (e.g. `bigann-100m`) are streamed during the build instead
+of loaded: `VS_MAX_BASE=all ./build/vsearch bench --dataset=bigann-100m --index=ivfpq
+--build=nlist=16384,M=64 --search=nprobe=32` builds a 100M-vector index from the network.
 
 Use `--max-base=100k` to benchmark on a prefix of a dataset: exact ground truth for that
 subset is computed once and cached next to the dataset. `./build/vsearch help` lists every command.
@@ -131,5 +140,6 @@ subset is computed once and cached next to the dataset. `./build/vsearch help` l
 | sift | 1M | 128 | L2 | the classic baseline |
 | glove-100 | 1.18M | 100 | cosine | skewed word-vector distribution |
 | dbpedia-openai-100k | 99K | 1536 | cosine | real OpenAI text embeddings |
+| bigann-10m / bigann-100m | 10M / 100M | 128 | L2 | BIGANN (SIFT1B) prefixes, streamed from the server |
 | synthetic | any | any | any | Gaussian or clustered, via `vsearch generate` |
 

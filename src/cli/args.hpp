@@ -8,6 +8,13 @@
 
 namespace vs::cli {
 
+/// "10000", "10k", "1M", "2G" -> count; "all" -> no limit (SIZE_MAX). Throws on anything else.
+std::size_t parse_size(const std::string& value);
+
+/// Default --max-base for every run: $VS_MAX_BASE if set (a size or "all"), else 10,000.
+std::size_t default_max_base();
+constexpr std::size_t kDefaultMaxBase = 10'000;
+
 /// Minimal option parser. Options are `--key=value` or boolean `--flag`;
 /// anything else is positional. Unknown options are reported by finish().
 class Args {
