@@ -148,7 +148,7 @@ On SIFT1M, the best LSH configurations are:
 4. **Hard datasets are hard for every method.** GloVe needs 4x the nprobe of SIFT. Real
    embeddings at 1536 dimensions make every distance 12x more expensive than SIFT.
 
-## Leads for Phase 3+
+## Next steps
 
 - **Graph indexes (HNSW, Vamana)** should beat IVF on single-query latency at high recall. GloVe
   is the dataset to watch, since IVF needs 12.5% of its lists there.

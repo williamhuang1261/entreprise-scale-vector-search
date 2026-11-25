@@ -15,10 +15,10 @@ The index takes **6.3 GiB (68 bytes/vector)**, and the peak process memory was *
 11 minutes, limited by the download (about 19 MB/s on average, including 2 minutes of training). As
 float32 the same vectors would need 51 GB.
 
-> **Scale of the remaining results.** After the BIGANN runs, the project switched to a default cap
-> of **10,000 base vectors per run** (adjustable: `--max-base=N` or `VS_MAX_BASE=N`, with `all` for
-> no cap). Everything below the BIGANN section is measured on the first 10,000 vectors of each
-> dataset, against exact neighbors for that subset, unless a row says otherwise. Relative comparisons
+> **Scale of the results below.** The BIGANN results above are full size. Everything else in this
+> write-up uses the project's default of **10,000 base vectors per run** (adjustable with
+> `--max-base=N` or `VS_MAX_BASE=N`, `all` for no cap), measured against the exact neighbors of that
+> subset, unless a row says otherwise. Relative comparisons
 > between quantizers hold at this size. Absolute speeds do not carry over to large collections,
 > because 10,000 vectors fit in cache.
 
@@ -121,9 +121,9 @@ At 10,000 vectors (nlist ≈ 100):
 
 At this size everything fits in cache, so the uncompressed indexes are faster: compression buys only memory
 here. The speed advantage of compact codes appears when the float vectors would not fit in cache or RAM.
-The 1M SIFT development runs showed this (single repeats, not in the result CSVs): IVF-PQ with 32 × 4-bit
-fast-scan codes and re-ranking reached 0.913 recall at 66,800 QPS. Uncompressed per-query IVF at the same
-nlist reached 0.975 at 6,000.
+Exploratory runs on the full 1M SIFT set (single repeats, not part of the result CSVs) showed this:
+IVF-PQ with 32 × 4-bit fast-scan codes and re-ranking reached 0.913 recall at 66,800 QPS. Uncompressed
+per-query IVF with the same nlist reached 0.975 at 6,000.
 
 ## Streaming 100M vectors: what made it work
 
@@ -139,7 +139,7 @@ nlist reached 0.975 at 6,000.
 - **Recall at 100M is bounded by the 64-byte codes.** The curve flattens at 0.84 (0.861 at 10M). Re-ranking would
   need the float vectors on SSD (Phase 5).
 
-## Leads for later phases
+## Next steps
 
 - **Phase 5:** keep the codes in RAM and put the float vectors on SSD for re-ranking. That lifts the 0.84 recall
   ceiling at 100M for about R·k random reads per query.
