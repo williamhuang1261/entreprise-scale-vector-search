@@ -5,16 +5,10 @@
 #include <stdexcept>
 #include <type_traits>
 
+#include "search_common.hpp"
 #include "vs/parallel.hpp"
 #include "vs/topk.hpp"
 
-#if defined(__APPLE__)
-#define ACCELERATE_NEW_LAPACK
-#include <Accelerate/Accelerate.h>
-#define VS_HAVE_ACCELERATE 1
-#else
-#define VS_HAVE_ACCELERATE 0
-#endif
 
 namespace vs {
 namespace {
@@ -43,45 +37,12 @@ struct Job {
     SearchResult* out;
 };
 
-// ---- compile-time dispatch helpers -----------------------------------------------
-
-template <typename F>
-void with_kernel(Kernel kernel, F&& f) {
-    switch (kernel) {
-        case Kernel::Scalar: return f(std::integral_constant<Kernel, Kernel::Scalar>{});
-        case Kernel::Autovec: return f(std::integral_constant<Kernel, Kernel::Autovec>{});
-        case Kernel::Neon:
-#if VS_HAVE_NEON
-            return f(std::integral_constant<Kernel, Kernel::Neon>{});
-#else
-            throw std::invalid_argument("kernel=neon is not available on this CPU");
-#endif
-    }
-}
-
-template <typename F>
-void with_bool(bool value, F&& f) {
-    if (value) f(std::true_type{});
-    else f(std::false_type{});
-}
-
-template <typename F>
-void with_topk(TopKMode mode, F&& f) {
-    switch (mode) {
-        case TopKMode::Heap: return f(std::type_identity<TopK>{});
-        case TopKMode::Buffer: return f(std::type_identity<TopKBuffer>{});
-        case TopKMode::Select: return f(std::type_identity<TopKSelect>{});
-    }
-}
+using detail::scan;
+using detail::with_bool;
+using detail::with_kernel;
+using detail::with_topk;
 
 // ---- strategies ---------------------------------------------------------------------
-
-template <Kernel K, bool L2, typename T, typename C>
-void scan(const float* q, const T* base, std::size_t d, std::size_t begin, std::size_t end, C& collector) {
-    const T* x = base + begin * d;
-    for (std::size_t i = begin; i < end; ++i, x += d)
-        collector.push(kernels::distance<K, L2>(q, x, d), static_cast<label_t>(i));
-}
 
 /// Threads take queries; each query streams the whole base set.
 template <Kernel K, bool L2, typename T, typename C>
@@ -151,23 +112,12 @@ void search_blocked(const T* base, const Job& job) {
     });
 }
 
-#if VS_HAVE_ACCELERATE
-void set_blas_threading(bool multi) {
-    static std::atomic<int> current{-1};
-    const int want = multi ? 1 : 0;
-    if (current.exchange(want) == want) return;
-    if (__builtin_available(macOS 15.0, *)) {
-        BLASSetThreading(multi ? BLAS_THREADING_MULTI_THREADED : BLAS_THREADING_SINGLE_THREADED);
-    }
-}
-#endif
-
 /// Blocked search where a block of dot products is one matrix multiply:
 /// tile = Q_block * X_block^T, then L2 = |q|^2 + |x|^2 - 2 q.x.
 template <bool L2, typename T, typename C>
 void search_gemm(const T* base, const Job& job) {
 #if VS_HAVE_ACCELERATE
-    set_blas_threading(job.blas_multi);
+    detail::set_blas_threading(job.blas_multi);
     const std::size_t d = job.d;
     std::vector<float> qnorms(job.queries.rows, 0.0f);
     if constexpr (L2) {
@@ -180,16 +130,8 @@ void search_gemm(const T* base, const Job& job) {
         std::vector<float> converted(std::is_same_v<T, float> ? 0 : job.dblock * d);
         for (std::size_t x0 = 0; x0 < job.n; x0 += job.dblock) {
             const std::size_t nb = std::min(job.n, x0 + job.dblock) - x0;
-            const float* block;
-            if constexpr (std::is_same_v<T, float>) {
-                block = base + x0 * d;
-            } else {
-                for (std::size_t i = 0; i < nb * d; ++i) converted[i] = load_float(base[x0 * d + i]);
-                block = converted.data();
-            }
-            cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, static_cast<int>(m), static_cast<int>(nb),
-                        static_cast<int>(d), 1.0f, job.queries.row(q0), static_cast<int>(d), block,
-                        static_cast<int>(d), 0.0f, tile.data(), static_cast<int>(nb));
+            const float* block = detail::as_float_rows(base, d, x0, x0 + nb, converted);
+            detail::gemm_nt(m, nb, d, job.queries.row(q0), block, tile.data());
             for (std::size_t i = 0; i < m; ++i) {
                 const float* row = tile.data() + i * nb;
                 C& collector = collectors[i];
@@ -346,6 +288,7 @@ SearchResult FlatIndex::search(MatrixView<float> queries, std::size_t k, const S
     };
     if (storage_ == Storage::F32) run(f32_.data());
     else run(f16_.data());
+    result.distance_computations = static_cast<std::uint64_t>(queries.rows) * rows_;
     return result;
 }
 

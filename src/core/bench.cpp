@@ -77,6 +77,8 @@ std::vector<std::tuple<std::string, std::string, bool>> fields(const BenchRow& r
     std::string runs;
     for (double q : r.qps_runs) runs += (runs.empty() ? "" : ";") + fmt(q, 2);
     f.insert(f.end(), {
+        {"dist_per_query", fmt(r.distances_per_query, 1), false},
+        {"index_stats", r.index_stats, true},
         {"qps_mean", fmt(r.qps_mean, 2), false},
         {"qps_std", fmt(r.qps_std, 2), false},
         {"qps_runs", runs, true},
@@ -167,6 +169,10 @@ std::vector<BenchRow> run_benchmark(Dataset& ds, const BenchOptions& o, bool ver
             result = index->search(ds.queries, o.k, batch);
             row.qps_runs.push_back(static_cast<double>(ds.queries.rows()) / t.seconds());
         }
+        row.distances_per_query =
+            static_cast<double>(result.distance_computations) / static_cast<double>(std::max<std::size_t>(1, result.nq));
+        for (const auto& [key, value] : index->stats())
+            row.index_stats += (row.index_stats.empty() ? "" : ";") + key + "=" + fmt(value, 4);
         const auto qps = mean_std(row.qps_runs);
         row.qps_mean = qps.mean;
         row.qps_std = qps.stddev;
@@ -242,13 +248,13 @@ std::string format_table(const std::vector<BenchRow>& rows) {
     if (!rows.empty())
         for (const auto& [depth, v] : rows.front().recall) depths.push_back(depth);
     for (auto d : depths) header.push_back("R@" + std::to_string(d));
-    header.insert(header.end(), {"QPS", "QPS std", "p50 ms", "p99 ms", "build s", "index mem"});
+    header.insert(header.end(), {"dist/q", "QPS", "QPS std", "p50 ms", "p99 ms", "build s", "index mem"});
     table.push_back(header);
     for (const auto& r : rows) {
         std::vector<std::string> line = {r.index_type, r.build_params.empty() ? "-" : r.build_params,
                                          r.search_params.empty() ? "-" : r.search_params};
         for (auto d : depths) line.push_back(fmt(r.recall.at(d), 4));
-        line.insert(line.end(), {fmt(r.qps_mean, 1), fmt(r.qps_std, 1), fmt(r.latency.p50_ms, 3),
+        line.insert(line.end(), {fmt(r.distances_per_query, 0), fmt(r.qps_mean, 1), fmt(r.qps_std, 1), fmt(r.latency.p50_ms, 3),
                                  fmt(r.latency.p99_ms, 3), fmt(r.build_seconds, 2),
                                  format_bytes(static_cast<double>(r.index_bytes))});
         table.push_back(line);

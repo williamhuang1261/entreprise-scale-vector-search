@@ -1,8 +1,10 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -35,6 +37,8 @@ struct SearchResult {
     std::size_t k = 0;
     std::vector<label_t> labels;
     std::vector<float> distances;
+    /// Total distance computations over all queries (the work an index did, independent of speed).
+    std::uint64_t distance_computations = 0;
 
     SearchResult() = default;
     SearchResult(std::size_t nq_, std::size_t k_);
@@ -61,6 +65,9 @@ public:
     /// Bytes held by the index structures (vectors, codes, graphs), not counting
     /// allocator overhead. Compare with process RSS for the full picture.
     virtual std::size_t memory_bytes() const = 0;
+
+    /// Structural statistics for reports, e.g. {"imbalance": 1.3}. Empty by default.
+    virtual std::map<std::string, double> stats() const { return {}; }
 
     /// Replace the contents with `base` (training included, for indexes that train).
     virtual void build(MatrixView<float> base) = 0;

@@ -37,6 +37,8 @@ struct BenchRow {
     double build_seconds = 0;
     std::size_t index_bytes = 0, disk_bytes = 0, rss_bytes = 0, peak_rss_bytes = 0;
     std::map<std::size_t, double> recall;  ///< recall@r for r in {1, 10, 100} with r <= k
+    double distances_per_query = 0;  ///< distance computations per query (index work)
+    std::string index_stats;         ///< "key=value;..." from Index::stats()
     double qps_mean = 0, qps_std = 0;
     std::vector<double> qps_runs;
     LatencyStats latency;

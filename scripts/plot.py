@@ -131,8 +131,8 @@ def trend(args: argparse.Namespace) -> None:
     save(fig, args.out)
 
 
-def save(fig, out) -> None:
-    fig.tight_layout()
+def save(fig, out, rect=None) -> None:
+    fig.tight_layout(rect=rect)
     path = pathlib.Path(out)
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path)

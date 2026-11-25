@@ -6,6 +6,9 @@
 #include <stdexcept>
 
 #include "vs/flat_index.hpp"
+#include "vs/ivf_index.hpp"
+#include "vs/kdtree_index.hpp"
+#include "vs/lsh_index.hpp"
 
 namespace vs {
 namespace {
@@ -28,8 +31,18 @@ void register_builtin_indexes(Registry& r) {
         r.entries.emplace(std::move(name), std::make_pair(std::move(info), std::move(factory)));
     };
     // Add one line per new index type here.
-    add({"flat", "Exact brute-force search (baseline and ground truth)", "(none)", "(none)"},
+    add({"flat", "Exact brute-force search (baseline and ground truth)", "storage=fp32|fp16",
+         "strategy=query|database|blocked|gemm, kernel, topk, qblock, dblock, blas"},
         [](const IndexConfig& c) { return std::make_unique<FlatIndex>(c); });
+    add({"ivf", "Inverted file: k-means clusters, scan the nprobe nearest (IVF-Flat)",
+         "nlist, train_size, iterations, init=random|kmeans++, minibatch, seed, storage=fp32|fp16",
+         "nprobe, strategy=query|grouped, topk, kernel, gemm_min"},
+        [](const IndexConfig& c) { return std::make_unique<IvfIndex>(c); });
+    add({"kdtree", "k-d tree, best-bin-first; exact unless max_leaves is set", "leaf_size", "max_leaves"},
+        [](const IndexConfig& c) { return std::make_unique<KdTreeIndex>(c); });
+    add({"lsh", "Locality-sensitive hashing (simhash / p-stable) with multi-probe",
+         "family=simhash|pstable, tables, bits, w_factor, seed", "probes, prefetch, topk"},
+        [](const IndexConfig& c) { return std::make_unique<LshIndex>(c); });
 }
 
 Registry& registry() {

@@ -50,6 +50,8 @@ Kernel parse_kernel(std::string_view name);
 std::string_view to_string(Kernel kernel);
 bool kernel_available(Kernel kernel);
 Kernel best_kernel();
+/// The fastest kernel, as a compile-time constant for templates.
+inline constexpr Kernel kBestKernel = VS_HAVE_NEON ? Kernel::Neon : Kernel::Autovec;
 
 namespace kernels {
 

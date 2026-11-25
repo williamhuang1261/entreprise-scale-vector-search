@@ -34,7 +34,11 @@ add_library(vs_core STATIC
     src/core/flat_index.cpp
     src/core/index.cpp
     src/core/io.cpp
+    src/core/ivf_index.cpp
+    src/core/kdtree_index.cpp
     src/core/kernels.cpp
+    src/core/kmeans.cpp
+    src/core/lsh_index.cpp
     src/core/membw.cpp
     src/core/metrics.cpp
     src/core/parallel.cpp
@@ -78,6 +82,7 @@ if(VS_BUILD_TESTS)
         tests/test_metrics.cpp
         tests/test_params.cpp
         src/cli/args.cpp
+        tests/test_ann.cpp
         tests/test_args.cpp)
     target_include_directories(vs_tests PRIVATE src/cli)
     target_link_libraries(vs_tests PRIVATE vs_core Catch2::Catch2WithMain)
