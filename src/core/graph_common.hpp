@@ -153,9 +153,12 @@ std::uint64_t beam_search(const GraphSpace& space, const float* q, std::span<con
 
 /// Neighbor selection. `candidates` must be sorted ascending by distance to the node.
 ///   heuristic=false: keep the closest `max_degree` (plain k-NN edges).
-///   heuristic=true : keep a candidate only if it is closer to the node than to every
-///                    neighbor kept so far, scaled by alpha (HNSW: alpha=1; Vamana
-///                    RobustPrune: alpha>1 keeps some longer edges for faster navigation).
+///   heuristic=true : drop a candidate if some neighbor kept so far is strictly closer to it
+///                    than the node is, scaled by alpha (HNSW: alpha=1; Vamana RobustPrune:
+///                    alpha>1 keeps some longer edges for faster navigation).
+///                    The comparison must be strict: with exact duplicates, a kept twin of the
+///                    node is exactly as far from every candidate as the node itself, and a
+///                    non-strict test would prune all of them, leaving the twins as an island.
 inline void select_neighbors(const GraphSpace& space, std::span<const Candidate> candidates, std::size_t max_degree,
                              bool heuristic, float alpha, std::vector<std::uint32_t>& out) {
     out.clear();
@@ -166,7 +169,7 @@ inline void select_neighbors(const GraphSpace& space, std::span<const Candidate>
         if (heuristic) {
             bool keep = true;
             for (const std::uint32_t s : out) {
-                if (scale * space.dist(c.id, s) <= c.dist) {
+                if (scale * space.dist(c.id, s) < c.dist) {
                     keep = false;
                     break;
                 }

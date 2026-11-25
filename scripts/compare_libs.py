@@ -50,14 +50,17 @@ def load(name: str, max_queries: int, max_base: int | None = None):
     base, queries = base.astype(np.float32), queries.astype(np.float32)
     full = int(np.fromfile(d / kv["base"], dtype=np.uint32, count=1)[0]) if kv["base"].endswith("bin") else None
     truncated = max_base is not None and (full is None or max_base < full)
-    if truncated or not (kv.get("groundtruth") or list(d.glob("gt.*.ibin"))):
+    # Use the shipped ground truth only for the full base set. The gt.*.ibin files in a dataset
+    # directory are vsearch caches for specific subset sizes, so they are never used here.
+    if truncated or not kv.get("groundtruth"):
         import faiss
         exact = faiss.IndexFlat(base.shape[1], faiss.METRIC_L2 if metric == "l2" else faiss.METRIC_INNER_PRODUCT)
         exact.add(base)
         gt = exact.search(queries, min(100, len(base)))[1]
     else:
-        gt_file = kv.get("groundtruth") or next(p.name for p in d.glob("gt.*.ibin"))
-        gt = read_matrix(d / gt_file, max_queries)
+        gt = read_matrix(d / kv["groundtruth"], max_queries)
+        if len(gt) < len(queries):
+            raise SystemExit(f"{name}: ground truth has {len(gt)} rows for {len(queries)} queries")
     return base, queries, gt, metric
 
 

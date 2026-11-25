@@ -6,6 +6,7 @@
 #include "vs/hnsw_index.hpp"
 #include "vs/metrics.hpp"
 #include "vs/synthetic.hpp"
+#include "vs/kernels.hpp"
 #include "vs/vamana_index.hpp"
 
 #include <numeric>
@@ -113,4 +114,34 @@ TEST_CASE("Vamana: recall, alpha, connectivity, save/load") {
     one_pass.save(tmp.path() / "v.vsi");
     CHECK(load_index(tmp.path() / "v.vsi")->search(f.queries, 10, {0, Params::parse("ef=40")}).labels ==
           one_pass.search(f.queries, 10, {0, Params::parse("ef=40")}).labels);
+}
+
+TEST_CASE("graphs stay connected when the data contains exact duplicates") {
+    // Every vector appears twice. A non-strict pruning test used to keep only the twin of
+    // each node, turning every pair into an island.
+    const auto unique = vs::test::random_matrix(1500, 16, 21);
+    Matrix<float> base(3000, 16);
+    for (std::size_t i = 0; i < 3000; ++i) std::copy_n(unique.row(i % 1500), 16, base.row(i));
+    const auto queries = vs::test::random_matrix(50, 16, 22);
+    const auto gt = compute_groundtruth(base, queries, Metric::L2, 10);
+    HnswIndex hnsw({Metric::L2, 16, 1, Params::parse("M=8")});
+    hnsw.build(base);
+    CHECK(hnsw.stats().at("mean_degree") > 4.0);
+    CHECK(hnsw.stats().at("reachable") > 0.99);
+    VamanaIndex vamana({Metric::L2, 16, 1, Params::parse("R=16,L=50")});
+    vamana.build(base);
+    CHECK(vamana.stats().at("mean_degree") > 4.0);
+    CHECK(vamana.stats().at("reachable") > 0.99);
+    // Duplicates tie on distance, so compare distances rather than labels.
+    for (const Index* index : {static_cast<const Index*>(&hnsw), static_cast<const Index*>(&vamana)}) {
+        const auto r = index->search(queries, 10, {1, Params::parse("ef=64")});
+        const auto exact = compute_groundtruth(base, queries, Metric::L2, 10);
+        std::size_t close = 0;
+        for (std::size_t q = 0; q < 50; ++q) {
+            const float want = kernels::l2_scalar(queries.row(q), base.row(static_cast<std::size_t>(exact.row(q)[9])), 16);
+            close += r.distances_row(q)[9] <= want * 1.0001f + 1e-6f;
+        }
+        CHECK(close >= 35);  // a sanity check on search quality, not the regression itself
+    }
+    (void)gt;
 }

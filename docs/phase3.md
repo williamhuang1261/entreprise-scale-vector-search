@@ -13,6 +13,13 @@ batched. The HNSW implementation beats both reference libraries on this machine.
 | Grouped IVF batch QPS | 39,880 | **11,051** | **11,135** |
 | Exact (GEMM) batch QPS | 4,289 | 4,199 | 3,757 |
 
+> **Correction (2026-11-26, after code review).** Neighbor pruning compared distances with `<=`
+> instead of a strict `<`. With exact duplicates, which SIFT1M has, a node's kept twin then pruned
+> every other candidate. The fix slightly raises HNSW recall on SIFT1M at the same ef and speed:
+> ef=32 0.888 → 0.894, ef=64 0.956 → 0.961 (70,287 QPS, 0.057 ms), ef=128 0.985 → 0.989.
+> Vamana (R=64, α=1.2) is unchanged within noise. The tables below were measured before the fix.
+> No conclusion changes.
+
 Machine: Apple M4 (4P + 6E), 16 GB. All runs use k=10 and 1000 queries. Batch uses 10 threads.
 Latency is one query at a time on one thread. Per-method reports are
 [hnsw.md](methods/hnsw.md) and [vamana.md](methods/vamana.md).

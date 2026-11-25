@@ -7,6 +7,13 @@ diversity heuristic.
 
 Machine: Apple M4 (4P + 6E), 16 GB. k=10, 1000 queries. Batch uses 10 threads. Latency is 1 thread.
 
+> **Correction (2026-11-26, after code review).** Neighbor pruning compared distances with `<=`
+> instead of a strict `<`. With exact duplicates, which SIFT1M has, a node's kept twin then pruned
+> every other candidate. The fix slightly raises HNSW recall on SIFT1M at the same ef and speed:
+> ef=32 0.888 → 0.894, ef=64 0.956 → 0.961 (70,287 QPS, 0.057 ms), ef=128 0.985 → 0.989.
+> Vamana (R=64, α=1.2) is unchanged within noise. The tables below were measured before the fix.
+> No conclusion changes.
+
 ## Results at recall@10 ≥ 0.95
 
 | Dataset | Build | ef | Recall | Batch QPS | Latency p50 | Build time | Memory |

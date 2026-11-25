@@ -152,6 +152,7 @@ TEST_CASE("k-d tree: exact without a leaf budget, approximate with one") {
     Fixture f(Metric::L2, 1000, 8);
     KdTreeIndex index({Metric::L2, 8, 0, {}});
     index.build(f.base.view().slice(0, 600));
+    CHECK_THROWS(index.add(test::random_matrix(3, 9)));  // wrong dimension is rejected
     index.add(f.base.view().slice(600, 1000));
     test::TempDir tmp;
     index.save(tmp.path() / "kd.vsi");

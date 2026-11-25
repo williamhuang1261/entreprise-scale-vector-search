@@ -92,6 +92,7 @@ void KdTreeIndex::build_owned(Matrix<float>&& base_in) {
 
 void KdTreeIndex::add(MatrixView<float> vectors) {
     if (vectors.rows == 0) return;
+    check_dim(vectors.dim, "kdtree add");
     // A static k-d tree has no cheap insert; rebuild over old + new rows in label order.
     Matrix<float> all(size() + vectors.rows, dim());
     for (std::size_t i = 0; i < size(); ++i) std::copy_n(data_.row(i), dim(), all.row(static_cast<std::size_t>(ids_[i])));
