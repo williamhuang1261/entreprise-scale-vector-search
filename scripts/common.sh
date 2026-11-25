@@ -1,12 +1,14 @@
 # Shared setup for the phase experiment scripts (sourced, not run).
 #
-# Dataset size is adjustable for quick runs. Both settings are caps: a run that already asks
-# for fewer vectors (e.g. a scaling sweep) keeps its smaller size.
+# Dataset size is adjustable. Both settings are caps: a run that already asks for fewer
+# vectors (e.g. a scaling sweep) keeps its smaller size.
 #
-#   VS_MAX_BASE=10000                 use at most this many base vectors (10k, 1M, ... accepted)
+#   VS_MAX_BASE=10000                 at most this many base vectors (10k, 1M, ... accepted).
+#                                     Default 10000; VS_MAX_BASE=all removes the cap.
 #   VS_MAX_QUERIES=200                use at most this many queries
 #
-#   VS_MAX_BASE=10000 scripts/phase3_experiments.sh glove
+#   scripts/phase3_experiments.sh glove                     # 10,000 vectors (default)
+#   VS_MAX_BASE=all scripts/phase3_experiments.sh glove     # full dataset
 #
 # Capped runs write to results/n<base>-q<queries>/ so they never mix with full-size results.
 # Exact ground truth for a capped base set is computed once and cached next to the dataset.
@@ -25,7 +27,9 @@ to_count() {
     esac
 }
 
-MAX_BASE="${VS_MAX_BASE:+$(to_count "$VS_MAX_BASE")}"
+# Every run uses at most 10,000 base vectors unless VS_MAX_BASE says otherwise ("all" = no cap).
+VS_MAX_BASE="${VS_MAX_BASE:-10000}"
+if [[ "$VS_MAX_BASE" == all ]]; then MAX_BASE=""; else MAX_BASE="$(to_count "$VS_MAX_BASE")"; fi
 MAX_QUERIES="${VS_MAX_QUERIES:+$(to_count "$VS_MAX_QUERIES")}"
 R="$ROOT/results"
 if [[ -n "$MAX_BASE$MAX_QUERIES" ]]; then
@@ -52,14 +56,14 @@ bench() {
         esac
         args+=("$a")
     done
-    if [[ -n "$MAX_BASE" && $saw_base == 0 ]]; then args+=("--max-base=$MAX_BASE"); fi
+    if [[ $saw_base == 0 ]]; then args+=("--max-base=${MAX_BASE:-all}"); fi  # vsearch caps by default too
     if [[ -n "$MAX_QUERIES" && $saw_queries == 0 ]]; then args+=("--max-queries=$MAX_QUERIES"); fi
     "$V" bench "${args[@]}" 2>&1 | grep -E "^error|^warning" || true
 }
 
 # Size flags for scripts/compare_libs.py.
 lib_size_args() {
-    if [[ -n "$MAX_BASE" ]]; then echo -n "--max-base=$MAX_BASE "; fi
+    if [[ -n "$MAX_BASE" ]]; then echo -n "--max-base=$MAX_BASE "; else echo -n "--max-base=0 "; fi
     if [[ -n "$MAX_QUERIES" ]]; then echo -n "--max-queries=$MAX_QUERIES"; fi
 }
 

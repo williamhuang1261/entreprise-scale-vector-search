@@ -171,7 +171,7 @@ All rows use 10 threads, k=100 and 1000 queries.
 | GloVe-100 | 229 | 4,265 (fp16: 5,345) | 19x (23x) |
 | DBpedia 1536-d | 94 | 4,085 | 43x |
 
-## Leads for later phases
+## Next steps
 
 - **Top-k is now the hot loop.** A SIMD threshold filter over the GEMM tile could push further.
   The tile's distances could be compared 4 at a time, with survivors compacted.

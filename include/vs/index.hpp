@@ -76,6 +76,12 @@ public:
     /// Build from a matrix the caller gives up. Indexes that keep raw vectors can adopt
     /// it instead of copying, halving peak memory. The default copies via build().
     virtual void build_owned(Matrix<float>&& base) { build(base.view()); }
+    /// Streaming build: train() on a sample, then add() the data in batches, so the full
+    /// base set never has to be in memory. Indexes that cannot do this return false.
+    virtual bool supports_streaming() const { return false; }
+    virtual void train(MatrixView<float> sample);
+    /// Hint before a streaming build: about this many vectors will be added in total.
+    virtual void reserve(std::size_t /*total_rows*/) {}
     /// Append vectors to an already built index.
     virtual void add(MatrixView<float> vectors) = 0;
     /// Search each query row.

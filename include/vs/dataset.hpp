@@ -19,6 +19,15 @@ struct Dataset {
     Matrix<float> base;
     Matrix<float> queries;
     Matrix<std::int32_t> groundtruth;  ///< row q = exact neighbor labels of query q, may be empty
+    /// Streamed datasets: `base` stays empty and the base vectors are read from this source
+    /// (file or URL) during the build. `base_rows` and `base_dim` describe it.
+    std::string base_stream;
+    std::size_t base_rows = 0, base_dim = 0;
+    std::size_t truncate_dims = 0;  ///< streamed rows are cut to this many dimensions (0 = keep)
+
+    bool streamed() const { return !base_stream.empty(); }
+    std::size_t size() const { return streamed() ? base_rows : base.rows(); }
+    std::size_t dim() const { return streamed() ? (truncate_dims ? truncate_dims : base_dim) : base.dim(); }
 };
 
 /// Contents of a dataset's `dataset.ini` manifest. Paths are relative to the
@@ -36,6 +45,8 @@ struct DatasetManifest {
     std::filesystem::path queries;
     std::filesystem::path groundtruth;  ///< empty when the dataset ships none
     std::string description;
+    std::string base_url;               ///< base is streamed from this http(s) URL instead of a file
+    std::size_t base_rows = 0;          ///< use only the first base_rows vectors of the base (0 = all)
 };
 
 DatasetManifest read_manifest(const std::filesystem::path& dataset_dir);
@@ -51,6 +62,9 @@ struct LoadOptions {
     std::size_t threads = 0;       ///< threads for ground-truth computation
     bool compute_groundtruth = true;
     bool verbose = true;
+    bool stream = false;          ///< do not load the base set; stream it during the build
+    std::size_t dims = 0;         ///< keep only the first `dims` dimensions (Matryoshka truncation);
+                                  ///< ground truth stays that of the full vectors
 };
 
 /// Load a dataset by name from `data_dir/<name>/dataset.ini`.
@@ -59,6 +73,13 @@ struct LoadOptions {
 /// When the base set is truncated (or the dataset ships none), exact neighbors
 /// are computed once and cached as `gt.n<N>.q<Q>.k<K>.ibin` in the dataset directory.
 Dataset load_dataset(const std::filesystem::path& data_dir, const std::string& name, const LoadOptions& options = {});
+
+/// Exact k nearest neighbors over a streamed base set, chunk by chunk.
+Matrix<std::int32_t> compute_groundtruth_stream(const std::string& source, std::size_t rows, MatrixView<float> queries,
+                                                Metric metric, std::size_t k, std::size_t threads = 0);
+
+/// Keep the first `dims` columns.
+Matrix<float> truncate_columns(MatrixView<float> m, std::size_t dims);
 
 /// Exact k nearest neighbors of each query, computed with FlatIndex.
 Matrix<std::int32_t> compute_groundtruth(MatrixView<float> base, MatrixView<float> queries, Metric metric,

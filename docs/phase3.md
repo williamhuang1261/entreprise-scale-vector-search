@@ -51,7 +51,7 @@ SIFT1M, M=16, ef_construction=200:
 | FAISS HNSW | 64 | 0.964 | 49,382 | 0.115 ms | 54 s |
 | hnswlib | 64 | 0.958 | 32,374 | 0.166 ms | 69 s |
 
-The done criterion was to be within 1.5–2x of these libraries. Instead vsearch is 1.5x FAISS on
+The goal for this phase was to come within 1.5–2x of these established libraries. Instead vsearch is 1.5x FAISS on
 batch throughput and 2.1x on latency. Recall at the same ef is nearly identical, so the graphs
 are of equal quality and the difference is speed per step. Two caveats:
 
@@ -165,7 +165,7 @@ distance, so the neighborhood looks high-dimensional.
 - **Graphs and IVF fail differently.** HNSW is better on easy and medium queries. On the hardest
   GloVe decile, IVF at nprobe=32 (0.61) beats HNSW at ef=128 (0.42). A graph walk stalls in
   regions where every neighbor looks alike, while IVF's exhaustive list scans do not depend on
-  navigation. This argues for adaptive per-query effort (Phase 8 idea 1): spend a larger ef only
+  navigation. This argues for adaptive per-query effort (planned for Phase 8): spend a larger ef only
   on high-LID queries, which can be predicted from the first distances the search sees.
 - **Out-of-distribution queries were not tested directly.** None of the datasets has a separate
   query distribution. High-LID queries are the closest proxy.
@@ -177,7 +177,7 @@ distance, so the neighborhood looks high-dimensional.
 easy: HNSW M=16 plateaus at 0.9945, M=48 reaches 0.9987, and Vamana R=64 reaches 1.0. Small
 subsets are good for smoke tests. They hide the high-LID tail that makes the full dataset hard.
 
-## Leads for later phases
+## Next steps
 
 - **Phase 4:** graph search on compressed vectors (PQ distances to navigate, re-rank with full
   vectors). Graph memory is small next to the vectors, so compressing the vectors is what

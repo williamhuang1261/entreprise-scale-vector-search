@@ -80,7 +80,7 @@ runs are as fast as the first. The dips around runs 15–30 (worst 122 QPS, mean
 interference from other processes on the laptop. A quiet machine and several repeats are the
 remedy, and the harness keeps every run so outliers stay visible.
 
-## Leads for Phase 1
+## Next steps (Phase 1)
 
 - **The distance kernel is not vectorized.** The disassembly of `flat_index.cpp` has only scalar
   `fadd`/`fmadd`. Strict floating-point rules stop the compiler from reordering the sum. One

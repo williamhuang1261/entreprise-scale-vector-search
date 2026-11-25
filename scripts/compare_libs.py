@@ -98,7 +98,10 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dataset", default="sift")
     ap.add_argument("--max-queries", type=int, default=1000)
-    ap.add_argument("--max-base", type=int, default=None, help="use only the first N base vectors")
+    env = os.environ.get("VS_MAX_BASE", "10000")
+    default_base = 0 if env == "all" else int(float(env.lower().replace("k", "e3").replace("m", "e6")))
+    ap.add_argument("--max-base", type=int, default=default_base,
+                    help="use only the first N base vectors (default $VS_MAX_BASE or 10000; 0 = all)")
     ap.add_argument("--threads", type=int, default=os.cpu_count())
     ap.add_argument("--out", default=str(ROOT / "results" / "phase3-libs.csv"))
     ap.add_argument("--only", default="hnswlib,faiss-hnsw,faiss-ivf,faiss-flat")
@@ -107,7 +110,7 @@ def main() -> None:
     import faiss
     import hnswlib
 
-    base, queries, gt, metric = load(args.dataset, args.max_queries, args.max_base)
+    base, queries, gt, metric = load(args.dataset, args.max_queries, args.max_base or None)
     n, d = base.shape
     k, threads = 10, args.threads
     space = "l2" if metric == "l2" else "ip"

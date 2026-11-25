@@ -104,6 +104,29 @@ std::size_t split_empty(Matrix<float>& c, std::vector<std::size_t>& counts, std:
 
 void assign_nearest(MatrixView<float> data, MatrixView<float> centroids, std::size_t threads,
                     std::vector<std::uint32_t>& assignment, std::vector<float>* distances) {
+    assignment.resize(data.rows);
+    if (distances) distances->resize(data.rows);
+    // Small codebooks (PQ sub-quantizers: 16-256 centroids of a few dimensions): a direct
+    // loop beats setting up a GEMM search for every iteration.
+    if (centroids.rows * centroids.dim <= 4096) {
+        parallel_chunks(data.rows, threads, 2048, [&](std::size_t b, std::size_t e) {
+            for (std::size_t i = b; i < e; ++i) {
+                const float* x = data.row(i);
+                float best = std::numeric_limits<float>::infinity();
+                std::uint32_t arg = 0;
+                for (std::size_t c = 0; c < centroids.rows; ++c) {
+                    const float d = kernels::l2_scalar(x, centroids.row(c), data.dim);
+                    if (d < best) {
+                        best = d;
+                        arg = static_cast<std::uint32_t>(c);
+                    }
+                }
+                assignment[i] = arg;
+                if (distances) (*distances)[i] = best;
+            }
+        });
+        return;
+    }
     IndexConfig config{Metric::L2, centroids.dim, threads, {}};
     FlatIndex quantizer(config);
     quantizer.build(centroids);

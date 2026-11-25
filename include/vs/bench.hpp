@@ -28,6 +28,8 @@ struct BenchOptions {
     std::optional<std::filesystem::path> save_index;  ///< also measure on-disk size
     std::filesystem::path index_file;   ///< if set, load this index instead of building
     std::filesystem::path per_query;    ///< if set, append per-query recall@k and distance counts here
+    std::size_t stream_train = 1'000'000;  ///< streamed builds: train on the first this many rows
+    std::size_t stream_chunk = 1'000'000;  ///< streamed builds: rows per add() batch
 };
 
 /// One row of results: one index build x one search configuration.

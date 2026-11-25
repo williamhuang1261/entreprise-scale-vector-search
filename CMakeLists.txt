@@ -36,6 +36,7 @@ add_library(vs_core STATIC
     src/core/index.cpp
     src/core/io.cpp
     src/core/ivf_index.cpp
+    src/core/ivfpq_index.cpp
     src/core/kdtree_index.cpp
     src/core/kernels.cpp
     src/core/kmeans.cpp
@@ -44,7 +45,10 @@ add_library(vs_core STATIC
     src/core/metrics.cpp
     src/core/parallel.cpp
     src/core/params.cpp
+    src/core/quant_index.cpp
+    src/core/quantizers.cpp
     src/core/synthetic.cpp
+    src/core/stream.cpp
     src/core/system.cpp
     src/core/vamana_index.cpp)
 target_include_directories(vs_core PUBLIC include)
@@ -84,6 +88,7 @@ if(VS_BUILD_TESTS)
         tests/test_kernels.cpp
         tests/test_metrics.cpp
         tests/test_params.cpp
+        tests/test_quant.cpp
         src/cli/args.cpp
         tests/test_ann.cpp
         tests/test_args.cpp)

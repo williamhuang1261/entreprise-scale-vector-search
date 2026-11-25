@@ -1,135 +1,170 @@
 # Vector search at an enterprise scale
 
-This project explores the different techniques used to optimize vector search for extra large datasets.
+This project explores the techniques that make vector search work on very large datasets. It
+starts from brute force and works up to compressed indexes holding 100 million vectors on a
+laptop. Each technique is implemented from scratch in C++20 and measured the same way, against
+exact ground truth, on public benchmark datasets.
 
-## Problem
+## Results at a glance
 
-### Why even focus on searches
+All numbers are from a MacBook Pro with an Apple M4 (4 performance + 6 efficiency cores) and 16 GB of RAM.
 
-Search efficiency can be the difference between success and failure. If a user doesn't find what they wanted to shop for with the search, they might go to a competitor. If a developer doesn't find the right documentation for a project, they might need to reinvent the wheel. Unless you are trying to hide something, having an efficient search system in applications is a positive.
+| Phase | Topic | Headline result |
+|---|---|---|
+| [0](docs/phase0.md) | Foundations | A benchmark harness that checks every result against exact neighbors. Laptop timings vary by under 3% between runs |
+| [1](docs/phase1.md) | Fast exact search | Brute force on SIFT1M goes from 34 to **4,308 queries/s (126x)**, using SIMD, matrix multiplication and a cheaper top-k selection |
+| [2](docs/phase2.md) | Classic approximate search | IVF beats the fastest exact search **9.3x** at 98% recall. k-d trees and LSH lose to brute force at high recall |
+| [3](docs/phase3.md) | Graph indexes | HNSW answers a query in **0.055 ms** at 96% recall, faster than FAISS (1.5x) and hnswlib (2.2x) on the same machine |
+| [4](docs/phase4.md) | Compression | **100M vectors in 6.3 GiB**, streamed from the network into IVF-PQ: 81% recall at 1,771 queries/s |
 
-Some examples of positive impacts are:
+Each method also has a one-page performance report in [docs/methods](docs/methods/README.md).
 
-- Computational: Less time needed to perform searches
-- Financial: Less usage of the search engines
-- Environmental: Less energy needed for searches
-- Efficient usage of AI: Makes RAG, multimodal search, fraud detection and other applications better 
+## The problem
 
-### What are some types of search
+### Why focus on search
 
-To solve this problem, different search methods are used, including vector search and keyword search.
+Search efficiency can be the difference between success and failure. A shopper who cannot find a
+product may go to a competitor. A developer who cannot find the right documentation may end up
+reinventing the wheel. An efficient search system helps:
 
-Keyword search consists of mapping the content as a set of keywords. During the search, the query will be matched to the keywords, which will then return the content. The problem with keyword search is that it doesn't take semantics into consideration. If the user typed `veggies`, it won't return any content containing the word `vegetables` even though it means the same thing.
+- **Computation:** less time per search.
+- **Cost:** less use of search infrastructure.
+- **Energy:** less power per search.
+- **AI applications:** better retrieval for RAG, multimodal search, fraud detection and more.
 
-Vector search consists of mapping content as vectors (which becomes the key) using a language model. Then, during the search, the query will be represented as a vector as well, and the system will find the most similar content vector(s). Since this search method doesn't rely on the letters themselves, the user will be able to obtain results about `vegetables` when typing `veggies`.
+### Keyword search and vector search
 
-### What is the large scale problem
+Keyword search maps content to a set of keywords and matches the query against them. It does not
+understand meaning: a search for `veggies` will not return content that only says `vegetables`.
 
-As the size of datasets increases, vector search can start running into the following bottlenecks:
+Vector search maps content to vectors with a language model (an embedding). The query is embedded
+the same way, and the system returns the most similar content vectors. Because it compares meaning
+rather than letters, a search for `veggies` finds `vegetables`.
 
-- A bigger dataset, means a bigger index. Since we are storing vectors as the keys, which are expensive, it can rapidly fill up any memory and/or storage
-- It is unfeasible to look to compare every store vector against the stored vector (O(n))
-- The use of indexes can accelerate searching, but it becomes computationally expensive to build as size increases
-- What if the dataset is too big to fit on a single machine? Then we need a distributed system, thus adding complexity
+### Why scale is hard
 
-## Why is it interesting to explore
+As datasets grow, vector search runs into four bottlenecks:
 
-Datasets will only continue to increase in size, yet searches may still be about information that was created at the beginning of the dataset. This means that the search systems must remain accurate and fast across the entire, ever-growing history of content. Thus, we must be aware of techniques that work well with millions, billions and maybe even trillions of vectors.
+- **Memory.** Vectors are large: one million 1536-dimensional embeddings take 6 GB as 32-bit floats.
+- **Compute.** Comparing a query with every stored vector costs O(n) per query.
+- **Index builds.** Indexes speed up search but become expensive to build as the data grows.
+- **One machine.** When the data no longer fits on one machine, search must be distributed, which adds
+  complexity.
 
-## How will this be explored
+Datasets only grow, and searches still reach back to the oldest content, so search must stay fast
+and accurate across millions, billions and eventually trillions of vectors.
 
-There are so many things to explore so a clear structure will be needed for this project
+## Roadmap
 
-### Modularity
+The project progresses from simple to novel. One machine comes first, then several.
 
-This project will be usable through a CLI application. Also, since there are so many things to explore, the architecture will need to be extremely modular. The layers are still to be determined
+| Phase | Topic | Status |
+|---|---|---|
+| 0 | Foundations: datasets, ground truth, benchmark harness, CLI | Done |
+| 1 | Brute force, made fast: SIMD, threads, matrix multiplication, memory bandwidth | Done |
+| 2 | Classic approximate search: k-d tree, LSH, k-means, IVF | Done |
+| 3 | Graph indexes: HNSW, Vamana (DiskANN) | Done |
+| 4 | Compression: scalar, binary, product and RaBitQ quantization, IVF-PQ, streaming builds | Done |
+| 5 | Beyond RAM: SSD-resident indexes, memory hierarchy, prefetching | Planned |
+| 6 | Real-world features: inserts and deletes, filtered search, hybrid keyword + vector search | Planned |
+| 7 | Distributed search: sharding, routing, replication, tail latency | Planned |
+| 8 | Research directions: adaptive per-query effort, learned routing, time-aware indexes, energy per query | Planned |
 
-### Paths
+## How it is built
 
-There will 2 distinct paths to explore:
-
-#### Vector search on 1 machine
-
-This will allow the exploration of techniques to reduce computational cost of vector search
-
-#### Vector search on multiple machines
-
-This will allow the exploration of techniques to increase computational capacity efficiently for vector search.
-
-## Project structure
+The `vsearch` command-line tool and the benchmark harness work with any index through one small
+interface (`build`, `add`, `search`, `save`/`load`). Indexes are registered by name. Parameters are
+`key=value` strings, and unknown keys are rejected, so a typo cannot silently produce a misleading
+benchmark.
 
 ```
 include/vs/        public headers of the core library
   common.hpp         Matrix / MatrixView containers
   distance.hpp       metrics (l2, ip, cosine) and reference distance kernels
-  index.hpp          the Index interface, parameters, registry, save/load
-  flat_index.hpp     exact brute-force index: strategies, top-k collectors, fp16
   kernels.hpp        distance kernels (scalar, auto-vectorized, NEON; fp32/fp16)
+  index.hpp          the Index interface, parameters, registry, save/load
+  flat_index.hpp     exact brute force: per-query, split, blocked and GEMM strategies
   ivf_index.hpp      inverted file (IVF-Flat), per-query or grouped (GEMM) search
-  kmeans.hpp         k-means (Lloyd / mini-batch) used to train IVF
+  kmeans.hpp         k-means (Lloyd / mini-batch) used to train IVF and PQ
   kdtree_index.hpp   k-d tree, exact or leaf-budgeted best-bin-first
   lsh_index.hpp      locality-sensitive hashing (SimHash / p-stable, multi-probe)
   hnsw_index.hpp     HNSW graph (with single-layer and k-NN-edge ablations)
   vamana_index.hpp   Vamana graph (DiskANN), RobustPrune with alpha
+  quantizers.hpp     SQ, binary, PQ (8-bit and 4-bit fast-scan), OPQ, RaBitQ
+  quant_index.hpp    brute force over compressed codes, optional re-ranking
+  ivfpq_index.hpp    IVF-PQ with streaming builds
+  stream.hpp         chunked reading of vectors from files or HTTP(S) URLs
   dataset.hpp        dataset manifests, loading, cached ground truth
-  bench.hpp          benchmark harness (recall, QPS, latency, memory)
+  bench.hpp          benchmark harness (recall, throughput, latency, memory)
 src/core/          core library implementation (vs_core)
-src/cli/           the `vsearch` command-line tool
+src/cli/           the vsearch command-line tool
 tests/             unit tests (Catch2)
-scripts/           dataset download/conversion and plotting
-docs/              write-ups and figures for each phase (phaseN.md)
+scripts/           dataset download and conversion, experiments, figures
+docs/              one write-up per phase, with figures
 docs/methods/      a short performance report per method
-data/              datasets (git-ignored), one directory + dataset.ini each
-results/           benchmark CSVs (git-ignored)
+data/, results/    datasets and benchmark CSVs (git-ignored)
 ```
-
-Every index implements one small interface (`build`, `add`, `search`, `save`/`load`) and is
-registered by name, so the CLI and the benchmark harness work with any index without changes.
-Parameters are passed as `key=value` strings and unknown keys are rejected, so a typo can never
-silently produce a misleading benchmark.
 
 ## Getting started
 
-Requirements: a C++20 compiler, CMake >= 3.24 and Python 3 for the dataset scripts.
+Requirements: a C++20 compiler, CMake 3.24 or newer, and Python 3 for the dataset and plotting scripts.
+The code is portable C++. The fastest paths use NEON (ARM) and Apple Accelerate (macOS).
 
 ```sh
-# build (Release by default) and test
+# build (Release by default) and run the tests
 cmake -S . -B build -G Ninja
 cmake --build build
 ./build/vs_tests
 
-# datasets: python3 -m venv .venv && .venv/bin/pip install -r scripts/requirements.txt
-scripts/fetch_datasets.sh siftsmall sift glove-100 dbpedia-openai-100k
-./build/vsearch generate --name=gauss-100k --kind=gaussian --n=100k --dim=128   # synthetic
+# datasets
+python3 -m venv .venv && .venv/bin/pip install -r scripts/requirements.txt
+scripts/fetch_datasets.sh siftsmall sift glove-100 dbpedia-openai-100k bigann-100m
 ./build/vsearch info
 
-# benchmark: prints a table and appends a row per search config to results/<dataset>.csv
-./build/vsearch bench --dataset=sift --index=flat --k=10 --max-queries=1000
-.venv/bin/python scripts/plot.py pareto results/sift.csv --out docs/figures/sift.png
+# benchmark: prints a table and appends one row per search configuration to results/<dataset>.csv
+./build/vsearch bench --dataset=sift --index=hnsw --search="ef=16|32|64"
+./build/vsearch help
 ```
 
-The flat index takes options for the experiments of Phase 1, for example
-`--build=storage=fp16 --search=strategy=gemm,topk=buffer` (the fastest batch configuration) or
-`--search=strategy=database --latency-threads=10` (the lowest single-query latency).
-`./build/vsearch membw` measures memory bandwidth, the ceiling for streaming scans.
+A few examples:
 
-Approximate indexes are swept the same way, e.g.
-`--index=ivf --build=nlist=1024 --search="nprobe=8|16|32,strategy=grouped"`. Every row records
-recall, throughput, latency, distances computed per query and index statistics. The measured
-performance of each method is summarized in [docs/methods](docs/methods/README.md).
+```sh
+# fastest exact batch search
+./build/vsearch bench --dataset=sift --index=flat --search=strategy=gemm,topk=buffer
+# IVF, sweeping the number of lists probed
+./build/vsearch bench --dataset=sift --index=ivf --search="nprobe=8|16|32,strategy=grouped"
+# product quantization with exact re-ranking of 10·k candidates
+./build/vsearch bench --dataset=sift --index=quant --build=q=pq,M=16 --search="rerank=0|10"
+# first 256 dimensions of an embedding, measured against full-dimension neighbors
+./build/vsearch bench --dataset=dbpedia-openai-100k --index=flat --dims=256
+```
 
-The experiment scripts (`scripts/phaseN_experiments.sh`) take adjustable dataset sizes for quick
-runs: `VS_MAX_BASE=10000 VS_MAX_QUERIES=200 scripts/phase3_experiments.sh glove`. Capped runs write
-to `results/n<base>-q<queries>/` and never mix with full-size results.
+### Benchmark methodology
 
-Use `--max-base=100k` to benchmark on a prefix of a dataset: exact ground truth for that
-subset is computed once and cached next to the dataset. `./build/vsearch help` lists every command.
+- **Recall is measured against exact neighbors.** The exact neighbors come from the dataset or are computed
+  once and cached.
+- **Two kinds of speed.** Throughput is the mean over repeated batch runs on all threads. Latency is one query at
+  a time on one thread, reported as p50, p95 and p99.
+- **Every result row records the commit, CPU, parameters and index statistics.** It also records the distance
+  computations per query, a measure of work that does not depend on the hardware.
+- **Runs use at most 10,000 base vectors by default,** to keep experiments quick. Change it with `--max-base=N` or
+  `VS_MAX_BASE=N`, and use `all` for the full dataset. Each write-up states the size it used. Phases 0–3 and the
+  100M result are full size. Capped results are written to `results/n<base>-q<queries>/`.
+- **Datasets can be streamed.** A dataset whose manifest has `base_url=`, such as `bigann-100m`, is streamed into the
+  index during the build, so its base set never needs to be on disk:
 
-| Dataset | Vectors | Dim | Metric | Notes |
+  ```sh
+  VS_MAX_BASE=all ./build/vsearch bench --dataset=bigann-100m --index=ivfpq \
+      --build=nlist=16384,M=64 --search=nprobe=32
+  ```
+
+### Datasets
+
+| Dataset | Vectors | Dimensions | Metric | Notes |
 |---|---|---|---|---|
 | siftsmall | 10K | 128 | L2 | smoke tests |
-| sift | 1M | 128 | L2 | the classic baseline |
-| glove-100 | 1.18M | 100 | cosine | skewed word-vector distribution |
-| dbpedia-openai-100k | 99K | 1536 | cosine | real OpenAI text embeddings |
+| sift | 1M | 128 | L2 | the classic baseline (TEXMEX) |
+| glove-100 | 1.18M | 100 | cosine | word vectors with a skewed distribution (ann-benchmarks) |
+| dbpedia-openai-100k | 99K | 1536 | cosine | real OpenAI text-embedding-3-large embeddings |
+| bigann-10m, bigann-100m | 10M, 100M | 128 | L2 | prefixes of BIGANN (SIFT1B), streamed from the big-ann-benchmarks server |
 | synthetic | any | any | any | Gaussian or clustered, via `vsearch generate` |
-

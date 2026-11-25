@@ -185,7 +185,7 @@ void IvfIndex::make_quantizer() {
     quantizer_->build(centroids_);
 }
 
-void IvfIndex::train(MatrixView<float> base) {
+void IvfIndex::train_clusters(MatrixView<float> base) {
     nlist_ = nlist_param_ != 0 ? nlist_param_
                                : std::max<std::size_t>(1, static_cast<std::size_t>(std::lround(std::sqrt(static_cast<double>(base.rows)))));
     if (base.rows < nlist_)
@@ -222,7 +222,7 @@ void IvfIndex::build_owned(Matrix<float>&& base_in) {
     f16_.clear();
     ids_.clear();
     norms_.clear();
-    train(base);
+    train_clusters(base);
     insert(base);
 }
 

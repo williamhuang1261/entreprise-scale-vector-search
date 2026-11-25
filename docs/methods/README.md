@@ -1,9 +1,11 @@
 # Method performance reports
 
 Each report gives one method's measured performance on this machine: Apple M4, 16 GB.
+Phases 0–3 and the Phase 4 BIGANN runs are full size. Later results use the default cap of 10,000
+base vectors per run, and each report says which.
 It covers recall, throughput, latency, memory and build time, and when to use the method.
 
-| Method | Index | Best at recall ≥ 0.95, SIFT1M | Report |
+| Method | Index | Headline result | Report |
 |---|---|---|---|
 | Brute force | `flat` | Exact, 4,308 QPS batch, 7.9 ms (1 thread) | [flat.md](flat.md) |
 | Inverted file | `ivf` | 39,880 QPS batch, 0.22 ms (1 thread) | [ivf.md](ivf.md) |
@@ -12,3 +14,9 @@ It covers recall, throughput, latency, memory and build time, and when to use th
 | LSH | `lsh` | 1,233 QPS at 0.977, 1.9 ms | [lsh.md](lsh.md) |
 | HNSW | `hnsw` | 72,558 QPS batch, 0.055 ms (1 thread) | [hnsw.md](hnsw.md) |
 | Vamana (DiskANN) | `vamana` | 72,235 QPS batch, 0.051 ms (R=64, α=1.2) | [vamana.md](vamana.md) |
+| SQ 8-bit / 4-bit | `quant q=sq8\|sq4` | 0.992 recall from codes at 4x (SIFT, 10K) | [scalar-quantization.md](scalar-quantization.md) |
+| Binary | `quant q=bin` | 0.995 with re-ranking at 32x (DBpedia 1536-d, 10K) | [binary-quantization.md](binary-quantization.md) |
+| PQ / 4-bit fast-scan | `quant q=pq` | 0.999 with re-ranking at 32x; fast-scan 3x faster (SIFT, 10K) | [pq.md](pq.md) |
+| OPQ | `quant q=opq` | +12 recall points over PQ at 32 B (DBpedia, 10K) | [opq.md](opq.md) |
+| RaBitQ | `quant q=rabitq` | Matches 192-byte PQ at 1536-d, no codebook training (10K) | [rabitq.md](rabitq.md) |
+| IVF-PQ | `ivfpq` | **100M vectors, 6.3 GiB, 0.808 recall at 1,771 QPS** | [ivfpq.md](ivfpq.md) |
