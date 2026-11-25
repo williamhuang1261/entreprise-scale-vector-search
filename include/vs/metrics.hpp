@@ -12,6 +12,8 @@ namespace vs {
 /// k-recall@k: mean over queries of |top-k returned ∩ top-k exact| / k.
 /// Requires result.k >= k and groundtruth.dim() >= k.
 double recall_at_k(const SearchResult& result, const Matrix<std::int32_t>& groundtruth, std::size_t k);
+/// The same, per query: entry q is |top-k returned ∩ top-k exact| / k for query q.
+std::vector<double> recall_per_query(const SearchResult& result, const Matrix<std::int32_t>& groundtruth, std::size_t k);
 
 struct LatencyStats {
     double mean_ms = 0, p50_ms = 0, p95_ms = 0, p99_ms = 0, max_ms = 0;

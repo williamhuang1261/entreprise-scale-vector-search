@@ -27,6 +27,7 @@ struct BenchOptions {
     std::string qos = "default";        ///< macOS QoS class for the benchmark threads
     std::optional<std::filesystem::path> save_index;  ///< also measure on-disk size
     std::filesystem::path index_file;   ///< if set, load this index instead of building
+    std::filesystem::path per_query;    ///< if set, append per-query recall@k and distance counts here
 };
 
 /// One row of results: one index build x one search configuration.

@@ -39,6 +39,8 @@ struct SearchResult {
     std::vector<float> distances;
     /// Total distance computations over all queries (the work an index did, independent of speed).
     std::uint64_t distance_computations = 0;
+    /// Optional per-query distance computations (filled by indexes that track it).
+    std::vector<std::uint32_t> query_distances;
 
     SearchResult() = default;
     SearchResult(std::size_t nq_, std::size_t k_);

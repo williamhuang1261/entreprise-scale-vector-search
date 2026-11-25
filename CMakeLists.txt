@@ -32,6 +32,7 @@ add_library(vs_core STATIC
     src/core/dataset.cpp
     src/core/distance.cpp
     src/core/flat_index.cpp
+    src/core/hnsw_index.cpp
     src/core/index.cpp
     src/core/io.cpp
     src/core/ivf_index.cpp
@@ -44,7 +45,8 @@ add_library(vs_core STATIC
     src/core/parallel.cpp
     src/core/params.cpp
     src/core/synthetic.cpp
-    src/core/system.cpp)
+    src/core/system.cpp
+    src/core/vamana_index.cpp)
 target_include_directories(vs_core PUBLIC include)
 target_link_libraries(vs_core PUBLIC Threads::Threads)
 if(APPLE)
@@ -77,6 +79,7 @@ if(VS_BUILD_TESTS)
         tests/test_dataset.cpp
         tests/test_distance_topk.cpp
         tests/test_flat_index.cpp
+        tests/test_graph.cpp
         tests/test_io.cpp
         tests/test_kernels.cpp
         tests/test_metrics.cpp

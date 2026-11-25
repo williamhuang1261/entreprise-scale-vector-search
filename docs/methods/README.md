@@ -10,3 +10,5 @@ It covers recall, throughput, latency, memory and build time, and when to use th
 | k-means | (IVF training) | 1M × 1024 clusters in 6.6 s | [kmeans.md](kmeans.md) |
 | k-d tree | `kdtree` | 316 QPS at 0.998, slower than brute force | [kdtree.md](kdtree.md) |
 | LSH | `lsh` | 1,233 QPS at 0.977, 1.9 ms | [lsh.md](lsh.md) |
+| HNSW | `hnsw` | 72,558 QPS batch, 0.055 ms (1 thread) | [hnsw.md](hnsw.md) |
+| Vamana (DiskANN) | `vamana` | 72,235 QPS batch, 0.051 ms (R=64, α=1.2) | [vamana.md](vamana.md) |

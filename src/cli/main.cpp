@@ -45,7 +45,7 @@ commands:
       [--search=k=v1|v2,...]   search parameter sweep (cartesian product)
       [--k=10] [--repeats=3] [--warmup=1] [--latency-queries=1000] [--latency-threads=1]
       [--qos=default|interactive|background] [--save-index=FILE] [--index-file=FILE]
-      [--csv=results/<dataset>.csv] [--jsonl=FILE] [--no-csv]
+      [--csv=results/<dataset>.csv] [--jsonl=FILE] [--no-csv] [--per-query=FILE]
 
 common options:
   --data-dir=DIR     dataset root (default: $VS_DATA_DIR or ./data)
@@ -237,6 +237,7 @@ int cmd_bench(const Args& args, bool quick) {
         o.release_base = true;  // the CLI never needs the base vectors after the build
         o.qos = args.get("qos", o.qos);
         if (args.has("save-index")) o.save_index = fs::path(args.get("save-index"));
+        o.per_query = args.get("per-query");
     }
     const bool no_csv = !quick && args.flag("no-csv");
     const fs::path csv = quick ? fs::path() : fs::path(args.get("csv", "results/" + name + ".csv"));

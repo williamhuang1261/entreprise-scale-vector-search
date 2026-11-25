@@ -69,6 +69,8 @@ include/vs/        public headers of the core library
   kmeans.hpp         k-means (Lloyd / mini-batch) used to train IVF
   kdtree_index.hpp   k-d tree, exact or leaf-budgeted best-bin-first
   lsh_index.hpp      locality-sensitive hashing (SimHash / p-stable, multi-probe)
+  hnsw_index.hpp     HNSW graph (with single-layer and k-NN-edge ablations)
+  vamana_index.hpp   Vamana graph (DiskANN), RobustPrune with alpha
   dataset.hpp        dataset manifests, loading, cached ground truth
   bench.hpp          benchmark harness (recall, QPS, latency, memory)
 src/core/          core library implementation (vs_core)
@@ -115,6 +117,10 @@ Approximate indexes are swept the same way, e.g.
 `--index=ivf --build=nlist=1024 --search="nprobe=8|16|32,strategy=grouped"`. Every row records
 recall, throughput, latency, distances computed per query and index statistics. The measured
 performance of each method is summarized in [docs/methods](docs/methods/README.md).
+
+The experiment scripts (`scripts/phaseN_experiments.sh`) take adjustable dataset sizes for quick
+runs: `VS_MAX_BASE=10000 VS_MAX_QUERIES=200 scripts/phase3_experiments.sh glove`. Capped runs write
+to `results/n<base>-q<queries>/` and never mix with full-size results.
 
 Use `--max-base=100k` to benchmark on a prefix of a dataset: exact ground truth for that
 subset is computed once and cached next to the dataset. `./build/vsearch help` lists every command.

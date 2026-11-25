@@ -6,9 +6,11 @@
 #include <stdexcept>
 
 #include "vs/flat_index.hpp"
+#include "vs/hnsw_index.hpp"
 #include "vs/ivf_index.hpp"
 #include "vs/kdtree_index.hpp"
 #include "vs/lsh_index.hpp"
+#include "vs/vamana_index.hpp"
 
 namespace vs {
 namespace {
@@ -43,6 +45,11 @@ void register_builtin_indexes(Registry& r) {
     add({"lsh", "Locality-sensitive hashing (simhash / p-stable) with multi-probe",
          "family=simhash|pstable, tables, bits, w_factor, seed", "probes, prefetch, topk"},
         [](const IndexConfig& c) { return std::make_unique<LshIndex>(c); });
+    add({"hnsw", "Hierarchical navigable small world graph", "M, ef_construction, heuristic=0|1, hierarchy=0|1, seed",
+         "ef"},
+        [](const IndexConfig& c) { return std::make_unique<HnswIndex>(c); });
+    add({"vamana", "Vamana graph (DiskANN): single layer, RobustPrune, medoid entry", "R, L, alpha, passes, seed", "ef"},
+        [](const IndexConfig& c) { return std::make_unique<VamanaIndex>(c); });
 }
 
 Registry& registry() {

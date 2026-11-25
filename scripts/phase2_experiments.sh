@@ -3,15 +3,13 @@
 #
 #   scripts/phase2_experiments.sh [kd_dims|kd_approx|ivf_sweep|ivf_datasets|kmeans|lsh|flat|all]...
 #
-# Each section appends to results/phase2-<section>.csv. Run on AC power, machine idle.
+#   VS_MAX_BASE=10000 scripts/phase2_experiments.sh ivf_sweep   # quick run on a smaller dataset
+#
+# Each section appends to results/phase2-<section>.csv (capped runs: see scripts/common.sh).
+# Run on AC power, machine idle.
 set -euo pipefail
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-V="$ROOT/build/vsearch"
-R="$ROOT/results"
-mkdir -p "$R"
-cd "$ROOT"
+source "$(dirname "$0")/common.sh"
 
-bench() { "$V" bench "$@" 2>&1 | grep -E "^error|^warning" || true; }
 NPROBES="1|2|4|8|16|32|64|128|256"
 
 # Curse of dimensionality: exact k-d tree vs brute force, one thread, 100K vectors.
@@ -103,11 +101,5 @@ flat() {
         --search="max_leaves=32|512|8192" --csv="$R/phase2-kd_approx.csv"
 }
 
-sections=("$@")
-[[ ${#sections[@]} -gt 0 ]] || sections=(all)
-[[ "${sections[0]}" == all ]] && sections=(flat kd_dims kd_approx ivf_sweep ivf_datasets kmeans lsh)
-for s in "${sections[@]}"; do
-    echo "== $s  $(date +%H:%M:%S)"
-    "$s"
-done
-echo "== finished $(date +%H:%M:%S)"
+SECTIONS=("$@")
+run_sections flat kd_dims kd_approx ivf_sweep ivf_datasets kmeans lsh

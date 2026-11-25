@@ -179,6 +179,18 @@ std::vector<BenchRow> run_benchmark(Dataset& ds, const BenchOptions& o, bool ver
         for (std::size_t depth : kRecallDepths) {
             if (depth <= o.k) row.recall[depth] = recall_at_k(result, ds.groundtruth, depth);
         }
+        if (!o.per_query.empty()) {
+            const auto per_query = recall_per_query(result, ds.groundtruth, o.k);
+            const bool fresh = !fs::exists(o.per_query) || fs::file_size(o.per_query) == 0;
+            if (o.per_query.has_parent_path()) fs::create_directories(o.per_query.parent_path());
+            std::ofstream out(o.per_query, std::ios::app);
+            if (fresh) out << "dataset,index,build_params,search_params,query,recall,distances\n";
+            for (std::size_t q = 0; q < per_query.size(); ++q) {
+                out << ds.name << "," << row.index_type << "," << csv_quote(row.build_params) << ","
+                    << csv_quote(row.search_params) << "," << q << "," << per_query[q] << ","
+                    << (result.query_distances.empty() ? std::string() : std::to_string(result.query_distances[q])) << "\n";
+            }
+        }
 
         // Latency: one query at a time, as an online service would see it.
         const std::size_t lq = std::min(o.latency_queries, ds.queries.rows());

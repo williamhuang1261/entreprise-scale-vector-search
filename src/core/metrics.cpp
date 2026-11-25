@@ -8,16 +8,15 @@
 
 namespace vs {
 
-double recall_at_k(const SearchResult& result, const Matrix<std::int32_t>& groundtruth, std::size_t k) {
+std::vector<double> recall_per_query(const SearchResult& result, const Matrix<std::int32_t>& groundtruth, std::size_t k) {
     if (k == 0) throw std::invalid_argument("recall_at_k: k must be > 0");
     if (result.k < k) throw std::invalid_argument("recall_at_k: result has only " + std::to_string(result.k) + " neighbors per query");
     if (groundtruth.dim() < k)
         throw std::invalid_argument("recall_at_k: ground truth has only " + std::to_string(groundtruth.dim()) + " neighbors per query");
     if (groundtruth.rows() < result.nq) throw std::invalid_argument("recall_at_k: ground truth has fewer rows than queries");
-    if (result.nq == 0) return 0.0;
 
+    std::vector<double> out(result.nq);
     std::vector<label_t> found(k), truth(k);
-    std::size_t hits = 0;
     for (std::size_t q = 0; q < result.nq; ++q) {
         std::copy_n(result.labels_row(q), k, found.begin());
         const std::int32_t* gt = groundtruth.row(q);
@@ -25,14 +24,21 @@ double recall_at_k(const SearchResult& result, const Matrix<std::int32_t>& groun
         std::sort(found.begin(), found.end());
         std::sort(truth.begin(), truth.end());
         // Count matches; -1 (missing result) never matches a valid label.
-        std::size_t i = 0, j = 0;
+        std::size_t i = 0, j = 0, hits = 0;
         while (i < k && j < k) {
             if (found[i] < truth[j]) ++i;
             else if (truth[j] < found[i]) ++j;
             else { ++hits; ++i; ++j; }
         }
+        out[q] = static_cast<double>(hits) / static_cast<double>(k);
     }
-    return static_cast<double>(hits) / static_cast<double>(result.nq * k);
+    return out;
+}
+
+double recall_at_k(const SearchResult& result, const Matrix<std::int32_t>& groundtruth, std::size_t k) {
+    const auto per_query = recall_per_query(result, groundtruth, k);
+    if (per_query.empty()) return 0.0;
+    return std::accumulate(per_query.begin(), per_query.end(), 0.0) / static_cast<double>(per_query.size());
 }
 
 double quantile(const std::vector<double>& sorted, double q) {
