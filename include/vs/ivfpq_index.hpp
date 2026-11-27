@@ -3,7 +3,9 @@
 #include <memory>
 #include <vector>
 
+#include "vs/disk.hpp"
 #include "vs/flat_index.hpp"
+#include <mutex>
 #include "vs/index.hpp"
 #include "vs/quantizers.hpp"
 
@@ -19,12 +21,16 @@ namespace vs {
 ///   nlist=<auto: sqrt(n)>, M=16, nbits=8|4 (4 = fast-scan), train_size=<auto>, iterations=20,
 ///   pq_iterations=25, keep_raw=0, seed=1234
 ///   precompute_mb=256   precompute per-list distance terms if they fit in this many MB
+///   raw=memory|disk     with keep_raw=1: keep the float vectors in RAM, or in a file on SSD
+///                       (re-ranking then reads the candidates' sectors); raw_file=<temp file>
 /// Search parameters:
 ///   nprobe=8, rerank=0 (re-rank rerank*k candidates exactly; needs keep_raw=1)
+///   raw=disk only: io=parallel|pool|sync, cache=nocache|os (see diskann_index.hpp)
 class IvfPqIndex final : public Index {
 public:
     explicit IvfPqIndex(IndexConfig config);
     ~IvfPqIndex() override;
+    IvfPqIndex(const IvfPqIndex&) = delete;
 
     std::string_view type() const override { return "ivfpq"; }
     std::size_t size() const override { return n_; }
@@ -64,6 +70,14 @@ private:
     std::vector<List> lists_;
     Matrix<float> raw_;
     double train_seconds_ = 0;
+
+    // raw=disk: float vectors in label order in a file, re-ranking reads them from SSD
+    bool raw_disk_ = false;
+    std::string raw_path_;
+    bool raw_temporary_ = false;
+    int raw_fd_ = -1;
+    mutable BlockFile raw_file_;
+    mutable std::mutex raw_mutex_;
 };
 
 }  // namespace vs

@@ -19,4 +19,5 @@ It covers recall, throughput, latency, memory and build time, and when to use th
 | PQ / 4-bit fast-scan | `quant q=pq` | 0.999 with re-ranking at 32x; fast-scan 3x faster (SIFT, 10K) | [pq.md](pq.md) |
 | OPQ | `quant q=opq` | +12 recall points over PQ at 32 B (DBpedia, 10K) | [opq.md](opq.md) |
 | RaBitQ | `quant q=rabitq` | Matches 192-byte PQ at 1536-d, no codebook training (10K) | [rabitq.md](rabitq.md) |
-| IVF-PQ | `ivfpq` | **100M vectors, 6.3 GiB, 0.808 recall at 1,771 QPS** | [ivfpq.md](ivfpq.md) |
+| IVF-PQ | `ivfpq` | **100M vectors, 6.3 GiB, 0.808 recall at 1,771 QPS**; vectors on SSD: 0.991 recall in one round trip, 0.67 ms (10K) | [ivfpq.md](ivfpq.md) |
+| DiskANN-style SSD graph | `diskann` | 0.990 recall at 1.5 ms from SSD, 12x less RAM than in memory (SIFT, 10K) | [diskann.md](diskann.md) |

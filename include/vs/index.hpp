@@ -41,6 +41,10 @@ struct SearchResult {
     std::uint64_t distance_computations = 0;
     /// Optional per-query distance computations (filled by indexes that track it).
     std::vector<std::uint32_t> query_distances;
+    /// Storage I/O over all queries (disk-resident indexes): reads issued and bytes read.
+    std::uint64_t io_reads = 0, io_bytes = 0;
+    /// Sequential I/O round trips over all queries: each waits for its slowest read.
+    std::uint64_t io_rounds = 0;
 
     SearchResult() = default;
     SearchResult(std::size_t nq_, std::size_t k_);
