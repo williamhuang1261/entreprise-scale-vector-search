@@ -16,6 +16,7 @@ All numbers are from a MacBook Pro with an Apple M4 (4 performance + 6 efficienc
 | [2](docs/phase2.md) | Classic approximate search | IVF beats the fastest exact search **9.3x** at 98% recall. k-d trees and LSH lose to brute force at high recall |
 | [3](docs/phase3.md) | Graph indexes | HNSW answers a query in **0.055 ms** at 96% recall, faster than FAISS (1.5x) and hnswlib (2.2x) on the same machine |
 | [4](docs/phase4.md) | Compression | **100M vectors in 6.3 GiB**, streamed from the network into IVF-PQ: 81% recall at 1,771 queries/s |
+| [5](docs/phase5.md) | Beyond RAM | Search from SSD at 99% recall in **0.67 ms**, using one round trip of parallel reads. A graph on SSD uses 12x less RAM but needs 13 sequential round trips |
 
 Each method also has a one-page performance report in [docs/methods](docs/methods/README.md).
 
@@ -65,7 +66,7 @@ The project progresses from simple to novel. One machine comes first, then sever
 | 2 | Classic approximate search: k-d tree, LSH, k-means, IVF | Done |
 | 3 | Graph indexes: HNSW, Vamana (DiskANN) | Done |
 | 4 | Compression: scalar, binary, product and RaBitQ quantization, IVF-PQ, streaming builds | Done |
-| 5 | Beyond RAM: SSD-resident indexes, memory hierarchy, prefetching | Planned |
+| 5 | Beyond RAM: memory hierarchy, SSD-resident graph (DiskANN-style), vectors on SSD for re-ranking | Done |
 | 6 | Real-world features: inserts and deletes, filtered search, hybrid keyword + vector search | Planned |
 | 7 | Distributed search: sharding, routing, replication, tail latency | Planned |
 | 8 | Research directions: adaptive per-query effort, learned routing, time-aware indexes, energy per query | Planned |
@@ -94,6 +95,8 @@ include/vs/        public headers of the core library
   quant_index.hpp    brute force over compressed codes, optional re-ranking
   ivfpq_index.hpp    IVF-PQ with streaming builds
   stream.hpp         chunked reading of vectors from files or HTTP(S) URLs
+  disk.hpp           block-level SSD access (cache bypass, parallel reads), memory/SSD microbenchmarks
+  diskann_index.hpp  SSD-resident graph: PQ codes in RAM, vectors and edges in 4 KB sectors
   dataset.hpp        dataset manifests, loading, cached ground truth
   bench.hpp          benchmark harness (recall, throughput, latency, memory)
 src/core/          core library implementation (vs_core)

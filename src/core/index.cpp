@@ -5,6 +5,7 @@
 #include <mutex>
 #include <stdexcept>
 
+#include "vs/diskann_index.hpp"
 #include "vs/flat_index.hpp"
 #include "vs/hnsw_index.hpp"
 #include "vs/ivf_index.hpp"
@@ -50,7 +51,7 @@ void register_builtin_indexes(Registry& r) {
     add({"hnsw", "Hierarchical navigable small world graph", "M, ef_construction, heuristic=0|1, hierarchy=0|1, seed",
          "ef"},
         [](const IndexConfig& c) { return std::make_unique<HnswIndex>(c); });
-    add({"vamana", "Vamana graph (DiskANN): single layer, RobustPrune, medoid entry", "R, L, alpha, passes, seed", "ef"},
+    add({"vamana", "Vamana graph (DiskANN): single layer, RobustPrune, medoid entry", "R, L, alpha, passes, seed, repair, entries", "ef"},
         [](const IndexConfig& c) { return std::make_unique<VamanaIndex>(c); });
     add({"quant", "Brute force over compressed codes (SQ, binary, PQ, OPQ, RaBitQ, 4-bit fast-scan), optional re-rank",
          "q=sq8|sq4|bin|pq|opq|rabitq, M, nbits=8|4, iterations, opq_iters, train_size, keep_raw, seed", "rerank"},
@@ -58,6 +59,10 @@ void register_builtin_indexes(Registry& r) {
     add({"ivfpq", "Inverted file with product-quantized residuals (IVF-PQ), streaming builds",
          "nlist, M, nbits=8|4, train_size, iterations, pq_iterations, keep_raw, seed", "nprobe, rerank"},
         [](const IndexConfig& c) { return std::make_unique<IvfPqIndex>(c); });
+    add({"diskann", "SSD-resident Vamana graph: PQ codes in RAM, vectors and edges in 4 KB sectors (DiskANN)",
+         "R, L, alpha, seed, repair, entries, M, layout=pack|bfs|cluster|id, sector, file",
+         "ef, beam, io=parallel|pool|sync|mmap, cache=nocache|os, cache_nodes, reuse"},
+        [](const IndexConfig& c) { return std::make_unique<DiskAnnIndex>(c); });
 }
 
 Registry& registry() {

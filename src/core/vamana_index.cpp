@@ -1,12 +1,14 @@
 #include "vs/vamana_index.hpp"
 
 #include <atomic>
+#include <limits>
 #include <numeric>
 #include <random>
 #include <stdexcept>
 
 #include "graph_common.hpp"
 #include "vs/flat_index.hpp"
+#include "vs/kmeans.hpp"
 #include "vs/parallel.hpp"
 #include "vs/system.hpp"
 
@@ -21,6 +23,8 @@ VamanaIndex::VamanaIndex(IndexConfig config) : Index(std::move(config)) {
     alpha_ = static_cast<float>(p.get_double("alpha", 1.2));
     passes_ = std::max<std::size_t>(1, p.get_size("passes", 2));
     seed_ = static_cast<std::uint64_t>(p.get_int("seed", 7));
+    repair_ = p.get_int("repair", 1) != 0;
+    entries_param_ = std::max<std::size_t>(1, p.get_size("entries", 1));
     p.require_all_used("vamana build");
     if (alpha_ < 1.0f) throw std::invalid_argument("vamana: alpha must be >= 1");
     locks_ = std::make_unique<detail::LockStripes>();
@@ -41,6 +45,8 @@ std::map<std::string, double> VamanaIndex::stats() const {
     s["mean_degree"] = degree / static_cast<double>(n_);
     s["graph_bytes_per_vector"] = static_cast<double>(graph_.size() * sizeof(std::uint32_t)) / static_cast<double>(n_);
     s["build_passes_s"] = build_passes_seconds_;
+    s["repair_edges"] = static_cast<double>(repaired_);
+    s["entries"] = static_cast<double>(entries_.size());
     std::vector<char> seen(n_, 0);
     std::vector<std::uint32_t> stack{medoid_};
     seen[medoid_] = 1;
@@ -75,6 +81,22 @@ void VamanaIndex::build_graph() {
         FlatIndex flat({metric() == Metric::InnerProduct ? Metric::InnerProduct : Metric::L2, dim(), config_.threads, {}});
         flat.build(data_);
         medoid_ = static_cast<std::uint32_t>(flat.search(MatrixView<float>{mean.data(), 1, dim()}, 1, {config_.threads, {}}).labels[0]);
+        // Extra entry points: the nodes nearest to k-means centroids, so a search can start in
+        // the right region even when clusters are far apart.
+        entries_.assign(1, medoid_);
+        if (entries_param_ > 1 && n > entries_param_) {
+            KMeansOptions o;
+            o.k = entries_param_ - 1;
+            o.iterations = 10;
+            o.threads = config_.threads;
+            o.seed = seed_;
+            const auto km = kmeans(data_, o);
+            const auto near = flat.search(km.centroids, 1, {config_.threads, {}});
+            for (std::size_t c = 0; c < near.nq; ++c) {
+                const auto node = static_cast<std::uint32_t>(near.labels[c]);
+                if (std::find(entries_.begin(), entries_.end(), node) == entries_.end()) entries_.push_back(node);
+            }
+        }
     }
 
     // Start from a random graph with R/2 out-edges per node.
@@ -110,8 +132,7 @@ void VamanaIndex::build_graph() {
                 const std::uint32_t p = order[idx];
                 const float* q = sp.row(p);
                 expanded.clear();
-                const std::uint32_t entry[] = {medoid_};
-                detail::beam_search(sp, q, entry, l_, *visited, locked, found, &expanded);
+                detail::beam_search(sp, q, entries_, l_, *visited, locked, found, &expanded);
                 // Candidates: every node the search expanded, plus the current neighbors.
                 pool = expanded;
                 for (const std::uint32_t v : locked(p)) pool.push_back({sp.dist(q, v), v});
@@ -148,6 +169,75 @@ void VamanaIndex::build_graph() {
         });
     }
     build_passes_seconds_ = timer.seconds();
+    if (repair_) repaired_ = repair_connectivity();
+}
+
+/// Pruning can cut every edge between well-separated clusters (all long edges lose to a slightly
+/// closer kept neighbor), leaving islands the search can never reach from the medoid. Link each
+/// unreachable part from its nearest reachable node, so every node is reachable again.
+std::size_t VamanaIndex::repair_connectivity() {
+    const detail::GraphSpace sp = space();
+    std::size_t added = 0;
+    // Replacing an edge can cut off whatever was reachable only through it, so prefer nodes with
+    // a free slot, and repeat until every node is reachable (a few rounds at most).
+    for (int round = 0; round < 8; ++round) {
+        std::vector<char> reached(n_, 0);
+        auto flood = [&](std::uint32_t start) {
+            std::vector<std::uint32_t> stack{start};
+            reached[start] = 1;
+            while (!stack.empty()) {
+                const std::uint32_t u = stack.back();
+                stack.pop_back();
+                const std::uint32_t* e = links(u);
+                for (std::uint32_t j = 1; j <= e[0]; ++j)
+                    if (!reached[e[j]]) {
+                        reached[e[j]] = 1;
+                        stack.push_back(e[j]);
+                    }
+            }
+        };
+        flood(medoid_);
+        bool changed = false;
+        for (std::uint32_t u = 0; u < n_; ++u) {
+            if (reached[u]) continue;
+            // Nearest reachable node with a free slot (else the nearest reachable node at all).
+            std::uint32_t best_free = n_, best_any = medoid_;
+            float free_d = std::numeric_limits<float>::infinity(), any_d = free_d;
+            for (std::uint32_t v = 0; v < n_; ++v) {
+                if (!reached[v]) continue;
+                const float d = sp.dist(u, v);
+                if (d < any_d) {
+                    any_d = d;
+                    best_any = v;
+                }
+                if (links(v)[0] < r_ && d < free_d) {
+                    free_d = d;
+                    best_free = v;
+                }
+            }
+            std::uint32_t* e = links(best_free < n_ ? best_free : best_any);
+            if (e[0] < r_) {
+                e[1 + e[0]++] = u;
+            } else {  // last resort: replace the farthest neighbor (may need another round)
+                const std::uint32_t owner = best_any;
+                std::uint32_t worst = 1;
+                float worst_d = -1;
+                for (std::uint32_t j = 1; j <= e[0]; ++j) {
+                    const float d = sp.dist(owner, e[j]);
+                    if (d > worst_d) {
+                        worst_d = d;
+                        worst = j;
+                    }
+                }
+                e[worst] = u;
+            }
+            ++added;
+            changed = true;
+            flood(u);
+        }
+        if (!changed) break;
+    }
+    return added;
 }
 
 void VamanaIndex::build(MatrixView<float> base) {
@@ -198,8 +288,7 @@ SearchResult VamanaIndex::search(MatrixView<float> queries, std::size_t k, const
                 normalize(qn.data(), dim());
                 q = qn.data();
             }
-            const std::uint32_t entry[] = {medoid_};
-            const std::uint64_t count = detail::beam_search(s, q, entry, ef, *visited, [&](std::uint32_t u) {
+            const std::uint64_t count = detail::beam_search(s, q, entries_, ef, *visited, [&](std::uint32_t u) {
                 const std::uint32_t* e = links(u);
                 return std::span<const std::uint32_t>(e + 1, e[0]);
             }, found);
@@ -222,6 +311,8 @@ void VamanaIndex::save_payload(BinaryWriter& out) const {
     out.array(data_.data(), n_ * dim());
     out.array(graph_.data(), graph_.size());
     out.pod(medoid_);
+    out.pod(static_cast<std::uint64_t>(entries_.size()));
+    out.array(entries_.data(), entries_.size());
 }
 
 void VamanaIndex::load_payload(BinaryReader& in) {
@@ -231,6 +322,8 @@ void VamanaIndex::load_payload(BinaryReader& in) {
     graph_.resize(n_ * (r_ + 1));
     in.array(graph_.data(), graph_.size());
     medoid_ = in.pod<std::uint32_t>();
+    entries_.resize(static_cast<std::size_t>(in.pod<std::uint64_t>()));
+    in.array(entries_.data(), entries_.size());
     visited_->reset(n_);
 }
 

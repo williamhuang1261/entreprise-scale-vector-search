@@ -30,6 +30,8 @@ endif()
 add_library(vs_core STATIC
     src/core/bench.cpp
     src/core/dataset.cpp
+    src/core/disk.cpp
+    src/core/diskann_index.cpp
     src/core/distance.cpp
     src/core/flat_index.cpp
     src/core/hnsw_index.cpp
@@ -81,6 +83,7 @@ if(VS_BUILD_TESTS)
     add_executable(vs_tests
         tests/test_bench.cpp
         tests/test_dataset.cpp
+        tests/test_disk.cpp
         tests/test_distance_topk.cpp
         tests/test_flat_index.cpp
         tests/test_graph.cpp

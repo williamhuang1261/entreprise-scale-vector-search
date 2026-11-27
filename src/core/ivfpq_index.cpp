@@ -8,6 +8,11 @@
 #include <stdexcept>
 
 #include "search_common.hpp"
+#include "vs/disk.hpp"
+#include <cstring>
+#include <fcntl.h>
+#include <filesystem>
+#include <unistd.h>
 #include "vs/kmeans.hpp"
 #include "vs/parallel.hpp"
 #include "vs/system.hpp"
@@ -26,12 +31,20 @@ IvfPqIndex::IvfPqIndex(IndexConfig config) : Index(std::move(config)) {
     pq_iterations_ = p.get_size("pq_iterations", 25);
     keep_raw_ = p.get_int("keep_raw", 0) != 0;
     precompute_mb_ = p.get_size("precompute_mb", 256);
+    const auto raw = p.get_string("raw", "memory");
+    if (raw != "memory" && raw != "disk") throw std::invalid_argument("ivfpq: raw must be memory or disk");
+    raw_disk_ = raw == "disk";
+    raw_path_ = p.get_string("raw_file", "");
     seed_ = static_cast<std::uint64_t>(p.get_int("seed", 1234));
     p.require_all_used("ivfpq build");
     pq_ = std::make_unique<ProductQuantizer>(dim(), m_, nbits_, pq_iterations_, seed_);  // validates M, nbits
 }
 
-IvfPqIndex::~IvfPqIndex() = default;
+IvfPqIndex::~IvfPqIndex() {
+    if (raw_fd_ >= 0) ::close(raw_fd_);
+    raw_file_.close();
+    if (raw_temporary_ && !raw_path_.empty()) std::filesystem::remove(raw_path_);
+}
 
 std::size_t IvfPqIndex::memory_bytes() const {
     std::size_t bytes = centroids_.bytes() + precomputed_.size() * sizeof(float) + raw_.bytes() +
@@ -94,6 +107,21 @@ void IvfPqIndex::train(MatrixView<float> sample_in) {
     shares_.assign(nlist_, 0.0);
     for (auto a : all_assign) shares_[a] += 1.0 / static_cast<double>(all_assign.size());
     finish_training();
+    if (raw_disk_ && keep_raw_) {  // start a fresh vector file, written without filling the file cache
+        if (raw_fd_ >= 0) ::close(raw_fd_);
+        raw_file_.close();
+        if (raw_path_.empty() || raw_temporary_) {
+            if (raw_temporary_ && !raw_path_.empty()) std::filesystem::remove(raw_path_);
+            std::random_device rd;
+            raw_path_ = (std::filesystem::temp_directory_path() / ("vsearch-ivfpq-raw-" + std::to_string(rd()) + ".bin")).string();
+            raw_temporary_ = true;
+        }
+        raw_fd_ = ::open(raw_path_.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (raw_fd_ < 0) throw std::runtime_error("ivfpq: cannot create '" + raw_path_ + "'");
+#if defined(__APPLE__)
+        ::fcntl(raw_fd_, F_NOCACHE, 1);
+#endif
+    }
     train_seconds_ = t.seconds();
 }
 
@@ -105,6 +133,7 @@ void IvfPqIndex::finish_training() {
     n_ = 0;
     raw_ = Matrix<float>();
     precomputed_.clear();
+
     if (nlist_ * m_ * ks * sizeof(float) > precompute_mb_ * (std::size_t{1} << 20)) return;  // computed per list at search time
     precomputed_.assign(nlist_ * m_ * ks, 0.0f);
     parallel_for(nlist_, config_.threads, [&](std::size_t l) {
@@ -188,7 +217,12 @@ void IvfPqIndex::add(MatrixView<float> vectors) {
     if (keep_raw_) {
         Matrix<float> raw;
         normalize_copy(vectors, raw);
-        raw_.append(raw);
+        if (raw_disk_) {
+            const std::size_t bytes = raw.rows() * raw.dim() * sizeof(float);
+            if (::write(raw_fd_, raw.data(), bytes) != static_cast<ssize_t>(bytes)) throw std::runtime_error("ivfpq: write failed");
+        } else {
+            raw_.append(raw);
+        }
     }
     n_ += x.rows();
 }
@@ -196,7 +230,20 @@ void IvfPqIndex::add(MatrixView<float> vectors) {
 SearchResult IvfPqIndex::search(MatrixView<float> queries, std::size_t k, const SearchParams& sp) const {
     const std::size_t nprobe = std::min(sp.params.get_size("nprobe", 8), std::max<std::size_t>(1, nlist_));
     const std::size_t rerank = sp.params.get_size("rerank", 0);
+    const std::string io = raw_disk_ ? sp.params.get_string("io", "parallel") : "memory";
+    const std::string cache = raw_disk_ ? sp.params.get_string("cache", "nocache") : "os";
     sp.params.require_all_used("ivfpq search");
+    if (raw_disk_ && io != "parallel" && io != "pool" && io != "sync") throw std::invalid_argument("ivfpq: io must be parallel, pool or sync");
+    if (raw_disk_ && cache != "nocache" && cache != "os") throw std::invalid_argument("ivfpq: cache must be nocache or os");
+    if (raw_disk_ && keep_raw_) {
+        std::lock_guard lock(raw_mutex_);
+        if (!raw_file_.is_open() || raw_file_.size() != static_cast<std::uint64_t>(n_) * dim() * sizeof(float)) {
+            if (raw_fd_ >= 0) ::fsync(raw_fd_);
+            raw_file_.open(raw_path_);
+        }
+        raw_file_.set_bypass_cache(cache == "nocache");
+    }
+    const std::uint64_t reads_before = raw_file_.reads(), bytes_before = raw_file_.bytes_read();
     check_dim(queries.dim, "ivfpq search");
     if (rerank > 0 && !keep_raw_) throw std::invalid_argument("ivfpq search: rerank needs keep_raw=1");
     SearchResult result(queries.rows, k);
@@ -210,7 +257,7 @@ SearchResult IvfPqIndex::search(MatrixView<float> queries, std::size_t k, const 
     const std::size_t d = dim(), ks = pq_->ksub(), ds = pq_->dsub(), cs = pq_->code_size();
     const std::size_t pool = rerank > 0 ? rerank * k : k;
     const bool cosine = metric() == Metric::Cosine;
-    std::atomic<std::uint64_t> ndis{0};
+    std::atomic<std::uint64_t> ndis{0}, rounds{0};
     parallel_chunks(q.rows(), sp.threads, 2, [&](std::size_t begin, std::size_t end) {
         TopKBuffer candidates(pool);
         std::vector<float> qy(m_ * ks), table(m_ * ks), cand_d(pool), dist;
@@ -218,7 +265,10 @@ SearchResult IvfPqIndex::search(MatrixView<float> queries, std::size_t k, const 
         std::vector<std::uint8_t> lut(m_ * 16);
         std::vector<std::uint16_t> acc;
         std::vector<float> residual(d);
-        std::uint64_t local = 0;
+        std::vector<BlockFile::Request> requests;
+        std::vector<std::uint64_t> offsets;
+        std::vector<std::vector<std::uint8_t>> buffers;
+        std::uint64_t local = 0, local_rounds = 0;
         for (std::size_t qi = begin; qi < end; ++qi) {
             const float* query = q.row(qi);
             if (!precomputed_.empty())
@@ -271,10 +321,36 @@ SearchResult IvfPqIndex::search(MatrixView<float> queries, std::size_t k, const 
             if (rerank == 0) {
                 std::copy_n(cand_d.data(), k, out_d);
                 std::copy_n(cand_l.data(), k, out_l);
-            } else {
+            } else if (!raw_disk_) {
                 TopK exact(k);
                 for (std::size_t c = 0; c < pool && cand_l[c] >= 0; ++c) {
                     exact.push(kernels::distance<kBestKernel, true>(query, raw_.row(static_cast<std::size_t>(cand_l[c])), d), cand_l[c]);
+                    ++local;
+                }
+                exact.write_sorted(out_d, out_l);
+            } else {
+                // Read the 4 KB sectors holding the candidates (one batch), then rank exactly.
+                const std::size_t row_bytes = d * sizeof(float), sector = 4096;
+                const std::size_t span = ((row_bytes + sector - 1) / sector + 1) * sector;  // a row may straddle sectors
+                requests.clear();
+                offsets.clear();
+                std::size_t used = 0;
+                for (std::size_t c = 0; c < pool && cand_l[c] >= 0; ++c) {
+                    const std::uint64_t start = static_cast<std::uint64_t>(cand_l[c]) * row_bytes;
+                    const std::uint64_t aligned = start / sector * sector;
+                    const std::uint64_t end = std::min<std::uint64_t>(raw_file_.size(), (start + row_bytes + sector - 1) / sector * sector);
+                    if (used == buffers.size()) buffers.emplace_back(span);
+                    requests.push_back({aligned, static_cast<std::size_t>(end - aligned), buffers[used].data()});
+                    offsets.push_back(start - aligned);
+                    ++used;
+                }
+                if (io == "pool") raw_file_.read_batch_pool(requests.data(), requests.size());
+                else raw_file_.read_batch(requests.data(), requests.size(), io == "parallel");
+                if (!requests.empty()) ++local_rounds;
+                TopK exact(k);
+                for (std::size_t c = 0; c < requests.size(); ++c) {
+                    const auto* vec = reinterpret_cast<const float*>(static_cast<const std::uint8_t*>(requests[c].dst) + offsets[c]);
+                    exact.push(kernels::distance<kBestKernel, true>(query, vec, d), cand_l[c]);
                     ++local;
                 }
                 exact.write_sorted(out_d, out_l);
@@ -284,8 +360,12 @@ SearchResult IvfPqIndex::search(MatrixView<float> queries, std::size_t k, const 
                     if (out_l[j] >= 0) out_d[j] = out_d[j] / 2 - 1;
         }
         ndis += local;
+        rounds += local_rounds;
     });
     result.distance_computations = ndis.load() + static_cast<std::uint64_t>(q.rows()) * nlist_;
+    result.io_reads = raw_file_.reads() - reads_before;
+    result.io_bytes = raw_file_.bytes_read() - bytes_before;
+    result.io_rounds = rounds.load();
     return result;
 }
 
@@ -303,6 +383,9 @@ void IvfPqIndex::save_payload(BinaryWriter& out) const {
     out.pod(static_cast<std::uint64_t>(raw_.rows()));
     out.array(raw_.data(), raw_.rows() * dim());
     out.pod(train_seconds_);
+    out.string(raw_disk_ ? std::filesystem::absolute(raw_path_).string() : std::string());
+    if (raw_disk_ && raw_fd_ >= 0) ::fsync(raw_fd_);
+    const_cast<IvfPqIndex*>(this)->raw_temporary_ = false;  // a saved index keeps its vector file
 }
 
 void IvfPqIndex::load_payload(BinaryReader& in) {
@@ -325,6 +408,14 @@ void IvfPqIndex::load_payload(BinaryReader& in) {
     in.array(raw_.data(), raw_rows * dim());
     n_ = n;
     train_seconds_ = in.pod<double>();
+    const std::string path = in.string();
+    if (raw_disk_ && keep_raw_) {
+        if (raw_fd_ >= 0) ::close(raw_fd_);
+        raw_fd_ = -1;
+        raw_path_ = path;
+        raw_temporary_ = false;
+        raw_file_.open(raw_path_);
+    }
 }
 
 }  // namespace vs

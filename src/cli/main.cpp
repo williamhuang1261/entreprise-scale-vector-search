@@ -1,6 +1,8 @@
 // vsearch: command-line entry point for building, searching and benchmarking indexes.
 
 #include <cstdio>
+#include <cstring>
+#include <random>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
@@ -9,6 +11,7 @@
 #include "args.hpp"
 #include "vs/bench.hpp"
 #include "vs/dataset.hpp"
+#include "vs/disk.hpp"
 #include "vs/index.hpp"
 #include "vs/io.hpp"
 #include "vs/membw.hpp"
@@ -40,6 +43,9 @@ commands:
   search --dataset=NAME --index-file=FILE [--k=10] [--search=k=v,...]
   membw [--size=2G] [--threads=1,4,10] [--repeats=5]
                                streaming read bandwidth (the roofline for brute force)
+  memlat [--max=1G]            latency of dependent random loads by working-set size (caches, DRAM)
+  iobench [--size=1G] [--block=4096] [--depths=1,2,4,...] [--file=data/iobench.tmp]
+                               SSD random-read IOPS and latency, file cache bypassed (temp file removed)
   bench --dataset=NAME --index=TYPE  full benchmark: recall, QPS, latency, memory
       [--build=k=v,...]        index build parameters
       [--search=k=v1|v2,...]   search parameter sweep (cartesian product)
@@ -227,6 +233,49 @@ int cmd_membw(const Args& args) {
     return 0;
 }
 
+int cmd_memlat(const Args& args) {
+    const auto max_bytes = args.get_size("max", 1'000'000'000);
+    const auto accesses = args.get_size("accesses", 20'000'000);
+    args.finish();
+    std::cout << "dependent random loads (pointer chasing), 128-byte lines\n"
+              << "working set   ns/access\n";
+    for (const auto& p : vs::memory_latency(16 * 1024, max_bytes, accesses))
+        std::printf("%11s   %9.2f\n", vs::format_bytes(static_cast<double>(p.working_set_bytes)).c_str(), p.ns_per_access);
+    return 0;
+}
+
+int cmd_iobench(const Args& args) {
+    const std::string path = args.get("file", "data/iobench.tmp");
+    const auto size = args.get_size("size", 1'000'000'000);
+    const auto block = args.get_size("block", 4096);
+    const auto seconds = args.get_double("seconds", 3.0);
+    const auto list = args.get("depths", "1,2,4,8,16,32,64");
+    args.finish();
+    std::vector<std::size_t> depths;
+    for (std::size_t start = 0; start <= list.size();) {
+        const auto comma = list.find(',', start);
+        depths.push_back(std::stoul(list.substr(start, comma == std::string::npos ? std::string::npos : comma - start)));
+        if (comma == std::string::npos) break;
+        start = comma + 1;
+    }
+    const bool created = !fs::exists(path) || fs::file_size(path) < size;
+    if (created) {  // random content, so no layer can compress or deduplicate it
+        std::vector<std::uint8_t> data(size);
+        std::mt19937_64 rng(3);
+        for (std::size_t i = 0; i + 8 <= size; i += 8) {
+            const auto v = rng();
+            std::memcpy(data.data() + i, &v, 8);
+        }
+        vs::write_file(path, data);
+    }
+    std::cout << "random " << block << "-byte reads, file cache bypassed, " << vs::format_bytes(static_cast<double>(size))
+              << " file\nqueue depth      IOPS     MB/s   mean us    p50 us    p99 us\n";
+    for (const auto& p : vs::ssd_random_reads(path, block, depths, seconds))
+        std::printf("%11zu  %8.0f  %7.1f  %8.1f  %8.1f  %8.1f\n", p.queue_depth, p.iops, p.mb_per_s, p.mean_us, p.p50_us, p.p99_us);
+    if (created) fs::remove(path);
+    return 0;
+}
+
 int cmd_bench(const Args& args, bool quick) {
     const auto name = require(args, "dataset");
     const auto options = load_options(args, true);
@@ -301,6 +350,8 @@ int main(int argc, char** argv) {
         if (command == "search") return cmd_bench(args, true);
         if (command == "bench") return cmd_bench(args, false);
         if (command == "membw") return cmd_membw(args);
+        if (command == "memlat") return cmd_memlat(args);
+        if (command == "iobench") return cmd_iobench(args);
         std::cerr << "unknown command '" << command << "'\n\n" << kUsage;
         return 1;
     } catch (const std::exception& e) {

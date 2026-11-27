@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <span>
 #include <vector>
 
 #include "vs/index.hpp"
@@ -22,6 +23,10 @@ struct GraphSpace;
 ///   L=100          beam width while building
 ///   alpha=1.2      pruning slack for the final pass (the first pass uses 1.0)
 ///   passes=2, seed=7
+///   entries=1      search entry points: the medoid plus the nodes nearest to entries-1 k-means
+///                  centroids (more entry points start searches in the right region of clustered data)
+///   repair=1       after pruning, link any part of the graph the medoid cannot reach (well-separated
+///                  clusters can otherwise become unreachable islands)
 /// Search parameters:
 ///   ef=64          beam width (raised to k when smaller)
 class VamanaIndex final : public Index {
@@ -32,6 +37,13 @@ public:
     std::string_view type() const override { return "vamana"; }
     std::size_t size() const override { return n_; }
     std::size_t memory_bytes() const override;
+
+    /// Graph access for derived layouts (e.g. the SSD-resident DiskANN index).
+    std::uint32_t medoid() const { return medoid_; }
+    const std::vector<std::uint32_t>& entries() const { return entries_; }
+    std::size_t max_degree() const { return r_; }
+    std::span<const std::uint32_t> neighbors(std::uint32_t node) const { return {links(node) + 1, links(node)[0]}; }
+    const Matrix<float>& vectors() const { return data_; }  ///< normalized for cosine
     std::map<std::string, double> stats() const override;
 
     void build(MatrixView<float> base) override;
@@ -48,6 +60,7 @@ private:
     const std::uint32_t* links(std::uint32_t node) const { return graph_.data() + static_cast<std::size_t>(node) * (r_ + 1); }
     detail::GraphSpace space() const;
     void build_graph();
+    std::size_t repair_connectivity();
 
     std::size_t r_, l_, passes_;
     float alpha_;
@@ -58,6 +71,10 @@ private:
     std::vector<std::uint32_t> graph_;  // n * (R + 1): count, then edges
     std::uint32_t medoid_ = 0;
     double build_passes_seconds_ = 0;
+    bool repair_ = true;
+    std::size_t entries_param_ = 1;
+    std::vector<std::uint32_t> entries_;  // search entry points: the medoid, then k-means representatives
+    std::size_t repaired_ = 0;
 
     std::unique_ptr<detail::LockStripes> locks_;
     std::unique_ptr<detail::VisitedPool> visited_;
