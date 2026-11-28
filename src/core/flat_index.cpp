@@ -168,6 +168,8 @@ std::size_t FlatIndex::memory_bytes() const {
 
 void FlatIndex::clear() {
     rows_ = 0;
+    deleted_.clear();
+    deleted_count_ = 0;
     f32_ = Matrix<float>();
     f16_.clear();
     f16_.shrink_to_fit();
@@ -191,6 +193,8 @@ void FlatIndex::build_owned(Matrix<float>&& base) {
     f32_ = std::move(base);
     rows_ = f32_.rows();
     if (metric() == Metric::Cosine) normalize_rows(f32_);
+    deleted_.assign(rows_, 0);
+    deleted_count_ = 0;
     compute_norms(0);
 }
 
@@ -213,6 +217,7 @@ void FlatIndex::add(MatrixView<float> vectors) {
         }
     }
     rows_ = first + vectors.rows;
+    deleted_.resize(rows_, 0);
     compute_norms(first);
 }
 
@@ -226,6 +231,16 @@ void FlatIndex::compute_norms(std::size_t first) {
             for (std::size_t j = 0; j < d; ++j) s += load_float(x[j]) * load_float(x[j]);
             return s;
         }();
+    }
+}
+
+void FlatIndex::remove(const std::vector<label_t>& labels) {
+    for (const label_t l : labels) {
+        if (l < 0 || static_cast<std::size_t>(l) >= rows_) throw std::out_of_range("flat remove: unknown label");
+        if (!deleted_[static_cast<std::size_t>(l)]) {
+            deleted_[static_cast<std::size_t>(l)] = 1;
+            ++deleted_count_;
+        }
     }
 }
 
@@ -263,6 +278,43 @@ SearchResult FlatIndex::search(MatrixView<float> queries, std::size_t k, const S
                                    std::vector<float>(queries.data, queries.data + queries.rows * queries.dim));
         normalize_rows(normalized);
         queries = normalized.view();
+    }
+
+    if (sp.filter != nullptr || deleted_count_ > 0) {
+        // Exact search over live, matching rows only (the "pre-filter" baseline): the attribute is
+        // checked for every row, the distance only computed for rows that pass.
+        std::atomic<std::uint64_t> ndis{0};
+        const std::size_t d = dim();
+        parallel_chunks(queries.rows, sp.threads, 4, [&](std::size_t begin, std::size_t end) {
+            TopK top(k);
+            std::uint64_t local = 0;
+            for (std::size_t q = begin; q < end; ++q) {
+                const float* query = queries.row(q);
+                for (std::size_t i = 0; i < rows_; ++i) {
+                    if (deleted_count_ > 0 && deleted_[i]) continue;
+                    if (sp.filter && !sp.filter->matches(static_cast<label_t>(i), q)) continue;
+                    // L2 for l2 and for cosine (unit vectors: same order); negated dot product for ip.
+                    const bool l2 = metric() != Metric::InnerProduct;
+                    float dist;
+                    if (storage_ == Storage::F32)
+                        dist = l2 ? kernels::distance<kBestKernel, true>(query, f32_.row(i), d)
+                                  : kernels::distance<kBestKernel, false>(query, f32_.row(i), d);
+                    else
+                        dist = l2 ? kernels::distance<kBestKernel, true>(query, f16_.data() + i * d, d)
+                                  : kernels::distance<kBestKernel, false>(query, f16_.data() + i * d, d);
+                    top.push(dist, static_cast<label_t>(i));
+                    ++local;
+                }
+                top.write_sorted(result.distances_row(q), result.labels_row(q));
+            }
+            ndis += local;
+        });
+        if (metric() == Metric::Cosine) {  // ranked by L2 on unit vectors above; report -cos like the other paths
+            for (std::size_t i = 0; i < result.distances.size(); ++i)
+                if (result.labels[i] >= 0) result.distances[i] = result.distances[i] / 2 - 1;
+        }
+        result.distance_computations = ndis.load();
+        return result;
     }
 
     const Job job{queries, k, rows_, dim(), sp.threads, qblock, dblock, blas_multi, norms_.data(), &result};
@@ -310,6 +362,8 @@ void FlatIndex::load_payload(BinaryReader& in) {
         in.array(f16_.data(), rows * dim());
     }
     rows_ = rows;
+    deleted_.assign(rows_, 0);
+    deleted_count_ = 0;
     compute_norms(0);
 }
 

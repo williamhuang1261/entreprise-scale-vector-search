@@ -17,6 +17,7 @@ All numbers are from a MacBook Pro with an Apple M4 (4 performance + 6 efficienc
 | [3](docs/phase3.md) | Graph indexes | HNSW answers a query in **0.055 ms** at 96% recall, faster than FAISS (1.5x) and hnswlib (2.2x) on the same machine |
 | [4](docs/phase4.md) | Compression | **100M vectors in 6.3 GiB**, streamed from the network into IVF-PQ: 81% recall at 1,771 queries/s |
 | [5](docs/phase5.md) | Beyond RAM | Search from SSD at 99% recall in **0.67 ms**, using one round trip of parallel reads. A graph on SSD uses 12x less RAM but needs 13 sequential round trips |
+| [6](docs/phase6.md) | Real-world features | **No recall loss after replacing the whole index twice** through deletes and inserts. Filter-aware traversal keeps 0.97+ recall where post-filtering falls to 0.26. Hybrid keyword + vector search beats both alone (nDCG@10 0.741 vs. 0.720 and 0.664) |
 
 Each method also has a one-page performance report in [docs/methods](docs/methods/README.md).
 
@@ -67,7 +68,7 @@ The project progresses from simple to novel. One machine comes first, then sever
 | 3 | Graph indexes: HNSW, Vamana (DiskANN) | Done |
 | 4 | Compression: scalar, binary, product and RaBitQ quantization, IVF-PQ, streaming builds | Done |
 | 5 | Beyond RAM: memory hierarchy, SSD-resident graph (DiskANN-style), vectors on SSD for re-ranking | Done |
-| 6 | Real-world features: inserts and deletes, filtered search, hybrid keyword + vector search | Planned |
+| 6 | Real-world features: inserts and deletes, filtered search, hybrid keyword + vector search, write-ahead log | Done |
 | 7 | Distributed search: sharding, routing, replication, tail latency | Planned |
 | 8 | Research directions: adaptive per-query effort, learned routing, time-aware indexes, energy per query | Planned |
 
@@ -97,6 +98,9 @@ include/vs/        public headers of the core library
   stream.hpp         chunked reading of vectors from files or HTTP(S) URLs
   disk.hpp           block-level SSD access (cache bypass, parallel reads), memory/SSD microbenchmarks
   diskann_index.hpp  SSD-resident graph: PQ codes in RAM, vectors and edges in 4 KB sectors
+  text.hpp           tokenizer, BM25, rank fusion (RRF, weighted), nDCG / recall / MRR
+  wal.hpp            write-ahead log for inserts and deletes, crash recovery
+  experiments.hpp    filtered-search, update-churn, hybrid and WAL experiments
   dataset.hpp        dataset manifests, loading, cached ground truth
   bench.hpp          benchmark harness (recall, throughput, latency, memory)
 src/core/          core library implementation (vs_core)
@@ -140,6 +144,10 @@ A few examples:
 ./build/vsearch bench --dataset=sift --index=quant --build=q=pq,M=16 --search="rerank=0|10"
 # first 256 dimensions of an embedding, measured against full-dimension neighbors
 ./build/vsearch bench --dataset=dbpedia-openai-100k --index=flat --dims=256
+# filtered search: pre-, post- and in-filter strategies at several selectivities
+./build/vsearch filter --dataset=sift --index=hnsw --mode=far --selectivity=0.1,0.01
+# keyword, vector and hybrid retrieval scored on relevance judgments
+.venv/bin/python scripts/prepare_beir.py --dataset scifact && ./build/vsearch hybrid --dataset=scifact
 ```
 
 ### Benchmark methodology
@@ -169,5 +177,6 @@ A few examples:
 | sift | 1M | 128 | L2 | the classic baseline (TEXMEX) |
 | glove-100 | 1.18M | 100 | cosine | word vectors with a skewed distribution (ann-benchmarks) |
 | dbpedia-openai-100k | 99K | 1536 | cosine | real OpenAI text-embedding-3-large embeddings |
+| scifact | 5K | 384 | cosine | BEIR SciFact abstracts with relevance judgments, embedded with bge-small-en-v1.5 (`scripts/prepare_beir.py`) |
 | bigann-10m, bigann-100m | 10M, 100M | 128 | L2 | prefixes of BIGANN (SIFT1B), streamed from the big-ann-benchmarks server |
 | synthetic | any | any | any | Gaussian or clustered, via `vsearch generate` |

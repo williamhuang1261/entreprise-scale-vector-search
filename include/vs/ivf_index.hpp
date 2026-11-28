@@ -39,6 +39,11 @@ public:
     void add(MatrixView<float> vectors) override;
     SearchResult search(MatrixView<float> queries, std::size_t k, const SearchParams& params) const override;
 
+    bool supports_filters() const override { return true; }
+    bool supports_deletes() const override { return true; }
+    void remove(const std::vector<label_t>& labels) override;
+    std::size_t live_size() const override { return rows_ - deleted_count_; }
+
     std::size_t nlist() const { return nlist_; }
     std::size_t list_size(std::size_t list) const { return offsets_[list + 1] - offsets_[list]; }
 
@@ -67,6 +72,8 @@ private:
     Matrix<float> f32_;
     std::vector<half_t> f16_;
     std::vector<float> norms_;          // squared norm of each stored row (grouped L2)
+    std::vector<char> deleted_;         // tombstones by label
+    std::size_t deleted_count_ = 0;
     double train_seconds_ = 0, train_objective_ = 0;
     std::size_t train_points_ = 0;
 };

@@ -9,6 +9,7 @@
 namespace vs {
 namespace detail {
 class VisitedPool;
+class VisitedSet;
 class LockStripes;
 struct GraphSpace;
 }  // namespace detail
@@ -29,6 +30,10 @@ struct GraphSpace;
 ///                  clusters can otherwise become unreachable islands)
 /// Search parameters:
 ///   ef=64          beam width (raised to k when smaller)
+///   filter_mode=in|post, max_visits=0   filtered search (see hnsw_index.hpp)
+///
+/// Updates: add() inserts incrementally (each new node searches the graph and links in),
+/// remove() marks tombstones, consolidate() reconnects the graph around deleted nodes.
 class VamanaIndex final : public Index {
 public:
     explicit VamanaIndex(IndexConfig config);
@@ -51,6 +56,13 @@ public:
     void add(MatrixView<float> vectors) override;
     SearchResult search(MatrixView<float> queries, std::size_t k, const SearchParams& params) const override;
 
+    bool supports_filters() const override { return true; }
+    bool supports_deletes() const override { return true; }
+    /// Tombstones; consolidate() then reconnects the graph around them (FreshDiskANN).
+    void remove(const std::vector<label_t>& labels) override;
+    void consolidate() override;
+    std::size_t live_size() const override { return n_ - deleted_count_; }
+
 protected:
     void save_payload(BinaryWriter& out) const override;
     void load_payload(BinaryReader& in) override;
@@ -59,7 +71,9 @@ private:
     std::uint32_t* links(std::uint32_t node) { return graph_.data() + static_cast<std::size_t>(node) * (r_ + 1); }
     const std::uint32_t* links(std::uint32_t node) const { return graph_.data() + static_cast<std::size_t>(node) * (r_ + 1); }
     detail::GraphSpace space() const;
+    struct UpdateScratch;  // defined in vamana_index.cpp
     void build_graph();
+    void update_node(std::uint32_t node, float alpha, detail::VisitedSet& visited, UpdateScratch& scratch);
     std::size_t repair_connectivity();
 
     std::size_t r_, l_, passes_;
@@ -74,6 +88,8 @@ private:
     bool repair_ = true;
     std::size_t entries_param_ = 1;
     std::vector<std::uint32_t> entries_;  // search entry points: the medoid, then k-means representatives
+    std::vector<char> deleted_;           // tombstones
+    std::size_t deleted_count_ = 0, consolidated_ = 0;
     std::size_t repaired_ = 0;
 
     std::unique_ptr<detail::LockStripes> locks_;

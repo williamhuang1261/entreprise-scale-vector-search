@@ -27,6 +27,9 @@ struct GraphSpace;
 ///   seed=100
 /// Search parameters:
 ///   ef=64                  beam width (raised to k when smaller)
+///   filter_mode=in|post    with a filter (or deletions): in = traverse all nodes, return only
+///                          matching ones; post = ordinary search, then drop non-matching results
+///   max_visits=0           in-filter: stop after this many distance computations (0 = no limit)
 class HnswIndex final : public Index {
 public:
     explicit HnswIndex(IndexConfig config);
@@ -41,6 +44,12 @@ public:
     void build_owned(Matrix<float>&& base) override;
     void add(MatrixView<float> vectors) override;
     SearchResult search(MatrixView<float> queries, std::size_t k, const SearchParams& params) const override;
+
+    bool supports_filters() const override { return true; }
+    bool supports_deletes() const override { return true; }
+    /// Tombstones: deleted nodes keep routing searches but are never returned.
+    void remove(const std::vector<label_t>& labels) override;
+    std::size_t live_size() const override { return n_ - deleted_count_; }
 
 protected:
     void save_payload(BinaryWriter& out) const override;
@@ -68,6 +77,8 @@ private:
     std::vector<std::vector<std::uint32_t>> upper_;   // per node: levels * (m + 1)
     std::uint32_t entry_ = 0;
     int max_level_ = -1;
+    std::vector<char> deleted_;
+    std::size_t deleted_count_ = 0;
 
     std::unique_ptr<detail::LockStripes> locks_;
     std::mutex global_;
