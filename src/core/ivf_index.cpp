@@ -30,6 +30,8 @@ struct IvfJob {
     const float* norms;
     std::size_t nlist;
     SearchResult* out;
+    const Filter* filter = nullptr;      // optional attribute filter
+    const char* deleted = nullptr;       // tombstones by label, or nullptr when there are none
 };
 
 /// Each query scans its own probed lists.
@@ -46,8 +48,19 @@ std::uint64_t ivf_by_query(const T* base, const IvfJob& job) {
             for (std::size_t j = 0; j < job.nprobe; ++j) {
                 if (lists[j] < 0) continue;
                 const auto l = static_cast<std::size_t>(lists[j]);
-                scan_ids<K, L2>(job.queries.row(q), base, job.d, job.offsets[l], job.offsets[l + 1], job.ids, collector);
-                local += job.offsets[l + 1] - job.offsets[l];
+                if (job.filter == nullptr && job.deleted == nullptr) {
+                    scan_ids<K, L2>(job.queries.row(q), base, job.d, job.offsets[l], job.offsets[l + 1], job.ids, collector);
+                    local += job.offsets[l + 1] - job.offsets[l];
+                    continue;
+                }
+                const T* x = base + job.offsets[l] * job.d;  // skip deleted and non-matching rows
+                for (std::size_t i = job.offsets[l]; i < job.offsets[l + 1]; ++i, x += job.d) {
+                    const label_t id = job.ids[i];
+                    if (job.deleted && job.deleted[id]) continue;
+                    if (job.filter && !job.filter->matches(id, q)) continue;
+                    collector.push(kernels::distance<K, L2>(job.queries.row(q), x, job.d), id);
+                    ++local;
+                }
             }
             collector.write_sorted(job.out->distances_row(q), job.out->labels_row(q));
         }
@@ -222,6 +235,8 @@ void IvfIndex::build_owned(Matrix<float>&& base_in) {
     f16_.clear();
     ids_.clear();
     norms_.clear();
+    deleted_.clear();
+    deleted_count_ = 0;
     train_clusters(base);
     insert(base);
 }
@@ -290,10 +305,21 @@ void IvfIndex::insert(MatrixView<float> vectors) {
     }
     offsets_ = std::move(offsets);
     ids_ = std::move(ids);
+    deleted_.resize(total, 0);
     norms_ = std::move(norms);
     f32_ = std::move(f32);
     f16_ = std::move(f16);
     rows_ = total;
+}
+
+void IvfIndex::remove(const std::vector<label_t>& labels) {
+    for (const label_t l : labels) {
+        if (l < 0 || static_cast<std::size_t>(l) >= deleted_.size()) throw std::out_of_range("ivf remove: unknown label");
+        if (!deleted_[static_cast<std::size_t>(l)]) {
+            deleted_[static_cast<std::size_t>(l)] = 1;
+            ++deleted_count_;
+        }
+    }
 }
 
 SearchResult IvfIndex::search(MatrixView<float> queries, std::size_t k, const SearchParams& sp) const {
@@ -326,7 +352,8 @@ SearchResult IvfIndex::search(MatrixView<float> queries, std::size_t k, const Se
         queries.rows >= 16 && detail::have_gemm() ? "strategy=gemm,topk=buffer" : "strategy=query")});
 
     const IvfJob job{queries, k, dim(), nprobe, sp.threads, gemm_min, &probes, offsets_.data(), ids_.data(),
-                     norms_.data(), nlist_, &result};
+                     norms_.data(), nlist_, &result, sp.filter, deleted_count_ > 0 ? deleted_.data() : nullptr};
+    const bool grouped = strategy == "grouped" && sp.filter == nullptr && deleted_count_ == 0;
     std::uint64_t ndis = 0;
     auto run = [&](const auto* base) {
         using T = std::remove_cv_t<std::remove_pointer_t<decltype(base)>>;
@@ -337,7 +364,7 @@ SearchResult IvfIndex::search(MatrixView<float> queries, std::size_t k, const Se
                 if constexpr (!std::is_same_v<C, TopKSelect>) {
                     with_kernel(kernel, [&](auto kern) {
                         constexpr Kernel K = decltype(kern)::value;
-                        ndis = strategy == "grouped" ? ivf_grouped<K, L2, T, C>(base, job) : ivf_by_query<K, L2, T, C>(base, job);
+                        ndis = grouped ? ivf_grouped<K, L2, T, C>(base, job) : ivf_by_query<K, L2, T, C>(base, job);
                     });
                 }
             });
@@ -391,6 +418,8 @@ void IvfIndex::load_payload(BinaryReader& in) {
     train_seconds_ = in.pod<double>();
     train_objective_ = in.pod<double>();
     train_points_ = static_cast<std::size_t>(in.pod<std::uint64_t>());
+    deleted_.assign(rows_, 0);
+    deleted_count_ = 0;
     make_quantizer();
 }
 

@@ -2,3 +2,4 @@ numpy>=1.26
 matplotlib>=3.8
 h5py>=3.10      # ann-benchmarks .hdf5 datasets (GloVe)
 pyarrow>=15     # Hugging Face parquet embedding datasets
+fastembed>=0.9   # local embeddings for scripts/prepare_beir.py

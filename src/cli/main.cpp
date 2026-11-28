@@ -1,5 +1,6 @@
 // vsearch: command-line entry point for building, searching and benchmarking indexes.
 
+#include <csignal>
 #include <cstdio>
 #include <cstring>
 #include <random>
@@ -10,8 +11,10 @@
 
 #include "args.hpp"
 #include "vs/bench.hpp"
+#include "vs/cluster.hpp"
 #include "vs/dataset.hpp"
 #include "vs/disk.hpp"
+#include "vs/experiments.hpp"
 #include "vs/index.hpp"
 #include "vs/io.hpp"
 #include "vs/membw.hpp"
@@ -46,6 +49,18 @@ commands:
   memlat [--max=1G]            latency of dependent random loads by working-set size (caches, DRAM)
   iobench [--size=1G] [--block=4096] [--depths=1,2,4,...] [--file=data/iobench.tmp]
                                SSD random-read IOPS and latency, file cache bypassed (temp file removed)
+  filter --dataset=NAME [--index=hnsw] [--mode=random|near|far] [--selectivity=0.5,0.1,0.01,0.001]
+                               filtered search: pre-filter, in-filter, post-filter and adaptive strategies
+  churn --dataset=NAME [--index=vamana] [--rounds=10] [--churn=0.1] [--consolidate-every=1]
+                               delete + insert rounds; recall vs. a fresh rebuild after each round
+  hybrid --dataset=NAME [--index=flat] [--depth=100] [--weights=0.3,0.5,0.7]
+                               BM25, vector, RRF and linear fusion scored on relevance judgments
+  walbench [--records=2000] [--modes=none,fsync,fullfsync] [--groups=1,10,100]
+                               write-ahead-log append cost per durability level
+  serve --vectors=F.fbin --ids=F.ibin [--index=hnsw] [--metric=l2] [--cores=1] [--port=0]
+                               run one shard server (prints "ready PORT")
+  cluster --dataset=NAME [--experiment=sharding,shardk,scaling,tail,failover] [--shards=1,2,4,8]
+                               distributed search on a local cluster of shard-server processes
   bench --dataset=NAME --index=TYPE  full benchmark: recall, QPS, latency, memory
       [--build=k=v,...]        index build parameters
       [--search=k=v1|v2,...]   search parameter sweep (cartesian product)
@@ -276,6 +291,169 @@ int cmd_iobench(const Args& args) {
     return 0;
 }
 
+std::vector<double> parse_doubles(const std::string& list) {
+    std::vector<double> out;
+    for (std::size_t start = 0; start <= list.size();) {
+        const auto comma = list.find(',', start);
+        out.push_back(std::stod(list.substr(start, comma == std::string::npos ? std::string::npos : comma - start)));
+        if (comma == std::string::npos) break;
+        start = comma + 1;
+    }
+    return out;
+}
+
+std::vector<std::string> parse_words(const std::string& list) {
+    std::vector<std::string> out;
+    for (std::size_t start = 0; start <= list.size();) {
+        const auto comma = list.find(',', start);
+        out.push_back(list.substr(start, comma == std::string::npos ? std::string::npos : comma - start));
+        if (comma == std::string::npos) break;
+        start = comma + 1;
+    }
+    return out;
+}
+
+/// Shared tail of the experiment commands: print, then append to a CSV unless --no-csv.
+int report(const std::vector<vs::ExperimentRow>& rows, const Args& args, const std::string& default_csv) {
+    std::cout << "\n" << vs::format_rows(rows);
+    if (!args.flag("no-csv")) {
+        const fs::path csv = args.get("csv", default_csv);
+        vs::append_rows_csv(csv, rows);
+        std::cout << "\nappended " << rows.size() << " row(s) to " << csv.string() << "\n";
+    }
+    return 0;
+}
+
+int cmd_filter(const Args& args) {
+    const auto name = require(args, "dataset");
+    auto options = load_options(args, false);
+    vs::FilterOptions o;
+    o.selectivities = parse_doubles(args.get("selectivity", "0.5,0.1,0.01,0.001"));
+    o.mode = args.get("mode", o.mode);
+    o.index_type = args.get("index", o.index_type);
+    o.build_spec = args.get("build");
+    o.search_spec = args.get("search", o.search_spec);
+    o.k = args.get_size("k", o.k);
+    o.threads = options.threads;
+    o.latency_queries = args.get_size("latency-queries", o.latency_queries);
+    o.adaptive_threshold = args.get_double("adaptive-threshold", o.adaptive_threshold);
+    const auto dir = data_dir(args);
+    const auto rows = vs::run_filter_experiment(vs::load_dataset(dir, name, options), o);
+    const auto status = report(rows, args, "results/filter.csv");
+    args.finish();
+    return status;
+}
+
+int cmd_churn(const Args& args) {
+    const auto name = require(args, "dataset");
+    auto options = load_options(args, false);
+    vs::ChurnOptions o;
+    o.index_type = args.get("index", o.index_type);
+    o.build_spec = args.get("build");
+    o.search_spec = args.get("search", o.search_spec);
+    o.initial_fraction = args.get_double("initial", o.initial_fraction);
+    o.churn_fraction = args.get_double("churn", o.churn_fraction);
+    o.rounds = args.get_size("rounds", o.rounds);
+    o.consolidate_every = args.get_size("consolidate-every", o.consolidate_every);
+    o.compare_rebuild = !args.flag("no-rebuild");
+    o.k = args.get_size("k", o.k);
+    o.threads = options.threads;
+    const auto dir = data_dir(args);
+    const auto rows = vs::run_churn_experiment(vs::load_dataset(dir, name, options), o);
+    const auto status = report(rows, args, "results/churn.csv");
+    args.finish();
+    return status;
+}
+
+int cmd_hybrid(const Args& args) {
+    const auto name = require(args, "dataset");
+    auto options = load_options(args, false);
+    vs::HybridOptions o;
+    o.index_type = args.get("index", o.index_type);
+    o.build_spec = args.get("build");
+    o.search_spec = args.get("search");
+    o.depth = args.get_size("depth", o.depth);
+    o.weights = parse_doubles(args.get("weights", "0.3,0.5,0.7"));
+    o.threads = options.threads;
+    const auto dir = data_dir(args);
+    auto ds = vs::load_dataset(dir, name, options);
+    const auto rows = vs::run_hybrid_experiment(dir, name, ds, o);
+    const auto status = report(rows, args, "results/hybrid.csv");
+    args.finish();
+    return status;
+}
+
+int cmd_walbench(const Args& args) {
+    vs::WalBenchOptions o;
+    o.records = args.get_size("records", o.records);
+    o.dim = args.get_size("dim", o.dim);
+    o.modes = parse_words(args.get("modes", "none,fsync,fullfsync"));
+    std::vector<std::size_t> groups;
+    for (const double g : parse_doubles(args.get("groups", "1,10,100"))) groups.push_back(static_cast<std::size_t>(g));
+    o.groups = groups;
+    o.path = args.get("file", o.path);
+    const auto rows = vs::run_wal_benchmark(o);
+    const auto status = report(rows, args, "results/walbench.csv");
+    args.finish();
+    return status;
+}
+
+int cmd_serve(const Args& args) {
+    const auto vectors = vs::load_vectors(require(args, "vectors"));
+    const auto ids = vs::load_neighbors(require(args, "ids"));
+    const auto metric = vs::parse_metric(args.get("metric", "l2"));
+    const auto type = args.get("index", "hnsw");
+    const auto build = args.get("build");
+    const auto cores = args.get_size("cores", 1);
+    const auto port = static_cast<std::uint16_t>(args.get_size("port", 0));
+    const auto threads = args.get_size("threads", 0);
+    args.finish();
+    auto index = vs::make_index(type, {metric, vectors.dim(), threads, vs::Params::parse(build)});
+    index->build(vectors);
+    std::vector<vs::label_t> global(ids.data(), ids.data() + ids.rows() * ids.dim());
+    std::signal(SIGPIPE, SIG_IGN);
+    vs::cluster::ShardServer server(std::move(index), std::move(global), cores);
+    std::cout << "ready " << server.start(port) << std::endl;
+    server.wait();
+    return 0;
+}
+
+int cmd_cluster(const Args& args) {
+    const auto name = require(args, "dataset");
+    auto options = load_options(args, true);
+    vs::ClusterOptions o;
+    o.index_type = args.get("index", o.index_type);
+    o.build_spec = args.get("build");
+    o.search_spec = args.get("search", o.search_spec);
+    o.shard_counts.clear();
+    for (const double s : parse_doubles(args.get("shards", "1,2,4,8"))) o.shard_counts.push_back(static_cast<std::size_t>(s));
+    o.k = args.get_size("k", o.k);
+    o.clients = args.get_size("clients", 0);
+    o.duration_s = args.get_double("duration", o.duration_s);
+    o.straggler_prob = args.get_double("straggler-prob", o.straggler_prob);
+    o.straggler_ms = args.get_double("straggler-ms", o.straggler_ms);
+    o.exe = vs::cluster::current_executable();
+    o.work_dir = args.get("work-dir", (data_dir(args) / "cluster-tmp").string());
+    const auto experiments = parse_words(args.get("experiment", "sharding,shardk,scaling,tail,failover"));
+    const std::string prefix = args.get("csv-prefix", "results/cluster-");
+    const bool csv = !args.flag("no-csv");
+    const auto dir = data_dir(args);
+    args.finish();
+    const auto ds = vs::load_dataset(dir, name, options);
+    for (const auto& experiment : experiments) {
+        std::cerr << "[cluster] " << experiment << "\n";
+        const auto rows = vs::run_cluster_experiment(ds, experiment, o);
+        std::cout << "\n" << experiment << "\n" << vs::format_rows(rows);
+        if (csv) {
+            const fs::path path = prefix + experiment + ".csv";
+            vs::append_rows_csv(path, rows);
+            std::cout << "appended " << rows.size() << " row(s) to " << path.string() << "\n";
+        }
+    }
+    std::filesystem::remove_all(o.work_dir);
+    return 0;
+}
+
 int cmd_bench(const Args& args, bool quick) {
     const auto name = require(args, "dataset");
     const auto options = load_options(args, true);
@@ -352,6 +530,12 @@ int main(int argc, char** argv) {
         if (command == "membw") return cmd_membw(args);
         if (command == "memlat") return cmd_memlat(args);
         if (command == "iobench") return cmd_iobench(args);
+        if (command == "filter") return cmd_filter(args);
+        if (command == "churn") return cmd_churn(args);
+        if (command == "hybrid") return cmd_hybrid(args);
+        if (command == "walbench") return cmd_walbench(args);
+        if (command == "serve") return cmd_serve(args);
+        if (command == "cluster") return cmd_cluster(args);
         std::cerr << "unknown command '" << command << "'\n\n" << kUsage;
         return 1;
     } catch (const std::exception& e) {

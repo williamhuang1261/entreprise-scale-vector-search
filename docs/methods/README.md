@@ -21,3 +21,9 @@ It covers recall, throughput, latency, memory and build time, and when to use th
 | RaBitQ | `quant q=rabitq` | Matches 192-byte PQ at 1536-d, no codebook training (10K) | [rabitq.md](rabitq.md) |
 | IVF-PQ | `ivfpq` | **100M vectors, 6.3 GiB, 0.808 recall at 1,771 QPS**; vectors on SSD: 0.991 recall in one round trip, 0.67 ms (10K) | [ivfpq.md](ivfpq.md) |
 | DiskANN-style SSD graph | `diskann` | 0.990 recall at 1.5 ms from SSD, 12x less RAM than in memory (SIFT, 10K) | [diskann.md](diskann.md) |
+| Filtered search | `filter_mode=in\|post` | In-filter traversal keeps 0.97+ recall where post-filtering falls to 0.26 (SIFT, 10K) | [filtered-search.md](filtered-search.md) |
+| Updates and consolidation | `add`, `remove`, `consolidate` | No recall loss after replacing the index twice; consolidation keeps search cost flat (SIFT, 5K live) | [updates.md](updates.md) |
+| BM25 and hybrid search | `vsearch hybrid` | nDCG@10 0.664 (BM25), 0.720 (vector), 0.741 (hybrid) on BEIR SciFact | [hybrid-search.md](hybrid-search.md) |
+| Write-ahead log | `wal.hpp` | 251 power-safe writes/s, 18,600 with group commit of 100 | [wal.md](wal.md) |
+| Sharding and scatter-gather | `vsearch cluster` | Fetching 4 of 10 from each of 8 shards keeps 0.995 recall, as a binomial model predicts; random sharding of a small graph costs 4.3x the work | [sharding.md](sharding.md) |
+| Replication and hedging | `Coordinator` | 2.9x throughput with 4 replicas; hedging cuts p99 from 13 ms to 0.68 ms for 1% extra requests | [replication.md](replication.md) |

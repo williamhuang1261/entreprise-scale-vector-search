@@ -82,6 +82,10 @@ void Index::check_dim(std::size_t dim, std::string_view what) const {
     }
 }
 
+void Index::remove(const std::vector<label_t>&) {
+    throw std::invalid_argument("index type '" + std::string(type()) + "' does not support deletes");
+}
+
 void Index::train(MatrixView<float>) {
     throw std::invalid_argument("index type '" + std::string(type()) + "' does not support streaming builds");
 }

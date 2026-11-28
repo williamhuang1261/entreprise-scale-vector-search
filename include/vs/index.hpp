@@ -25,10 +25,27 @@ struct IndexConfig {
     Params params;            ///< index-specific build parameters
 };
 
+/// Attribute filter for a batch of queries: the vector with label l matches query q when
+/// lo[q] <= attributes[l] <= hi[q]. Equality (category == c) is lo = hi = c; a numeric range is
+/// any [lo, hi]. With a single lo/hi entry the same filter applies to every query.
+struct Filter {
+    const std::vector<std::int32_t>* attributes = nullptr;  ///< one value per stored label
+    std::vector<std::int32_t> lo, hi;
+
+    bool matches(label_t label, std::size_t query) const {
+        const std::size_t i = lo.size() == 1 ? 0 : query;
+        // Vectors added after the attributes were assigned have none, so they never match.
+        if (label < 0 || static_cast<std::size_t>(label) >= attributes->size()) return false;
+        const std::int32_t v = (*attributes)[static_cast<std::size_t>(label)];
+        return v >= lo[i] && v <= hi[i];
+    }
+};
+
 /// Per-call search options.
 struct SearchParams {
-    std::size_t threads = 0;  ///< threads across queries, 0 = all
-    Params params;            ///< index-specific search parameters (nprobe, ef, ...)
+    std::size_t threads = 0;        ///< threads across queries, 0 = all
+    Params params;                  ///< index-specific search parameters (nprobe, ef, ...)
+    const Filter* filter = nullptr; ///< optional: return only matching vectors (indexes that support it)
 };
 
 /// k results per query, ascending by distance. Unfilled slots have label -1.
@@ -86,6 +103,18 @@ public:
     virtual void train(MatrixView<float> sample);
     /// Hint before a streaming build: about this many vectors will be added in total.
     virtual void reserve(std::size_t /*total_rows*/) {}
+
+    // ---- updates and filters ------------------------------------------------------------------
+    /// Whether search() honors SearchParams::filter.
+    virtual bool supports_filters() const { return false; }
+    /// Whether remove() is available.
+    virtual bool supports_deletes() const { return false; }
+    /// Delete vectors by label. They are never returned again; labels are not reused.
+    virtual void remove(const std::vector<label_t>& labels);
+    /// Optional cleanup after many deletes (e.g. reconnect a graph around deleted nodes).
+    virtual void consolidate() {}
+    /// Vectors that can still be returned (size() minus deletions).
+    virtual std::size_t live_size() const { return size(); }
     /// Append vectors to an already built index.
     virtual void add(MatrixView<float> vectors) = 0;
     /// Search each query row.

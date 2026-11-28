@@ -151,6 +151,63 @@ std::uint64_t beam_search(const GraphSpace& space, const float* q, std::span<con
     return ndis;
 }
 
+/// Beam search that explores through every node but only returns nodes accepted by
+/// `accept(id)` (filtered search, deleted nodes). The frontier holds all nodes; the result set
+/// holds only accepted ones, and the search stops once the best unexplored node is farther than
+/// the ef-th accepted result. With a very selective predicate the result set fills slowly and
+/// the search visits a large part of the graph, which is the known cost of in-filter search.
+template <typename Neighbors, typename Accept>
+std::uint64_t filtered_beam_search(const GraphSpace& space, const float* q, std::span<const std::uint32_t> entries,
+                                   std::size_t ef, VisitedSet& visited, Neighbors&& neighbors, Accept&& accept,
+                                   std::vector<Candidate>& result, std::size_t max_visits = SIZE_MAX) {
+    visited.next();
+    std::priority_queue<Candidate, std::vector<Candidate>, std::greater<>> frontier;
+    std::vector<Candidate> best;  // max-heap of accepted results
+    best.reserve(ef + 1);
+    std::uint64_t ndis = 0;
+    // Bound the frontier too, or a selective filter lets it grow without limit.
+    std::vector<Candidate> window;  // max-heap of the best ef explored-or-pending nodes overall
+    auto consider = [&](float d, std::uint32_t id) {
+        if (window.size() >= ef && d >= window.front().dist && best.size() >= ef && d >= best.front().dist) return;
+        frontier.push({d, id});
+        window.push_back({d, id});
+        std::push_heap(window.begin(), window.end());
+        if (window.size() > ef) {
+            std::pop_heap(window.begin(), window.end());
+            window.pop_back();
+        }
+        if (accept(id) && (best.size() < ef || d < best.front().dist)) {
+            best.push_back({d, id});
+            std::push_heap(best.begin(), best.end());
+            if (best.size() > ef) {
+                std::pop_heap(best.begin(), best.end());
+                best.pop_back();
+            }
+        }
+    };
+    for (const std::uint32_t e : entries) {
+        if (visited.test_and_set(e)) continue;
+        ++ndis;
+        consider(space.dist(q, e), e);
+    }
+    while (!frontier.empty() && ndis < max_visits) {
+        const Candidate c = frontier.top();
+        frontier.pop();
+        // Stop when nothing pending can improve either the accepted results or the navigation window.
+        if (best.size() >= ef && c.dist > best.front().dist && window.size() >= ef && c.dist > window.front().dist) break;
+        const std::span<const std::uint32_t> edges = neighbors(c.id);
+        for (const std::uint32_t v : edges) space.prefetch(v);
+        for (const std::uint32_t v : edges) {
+            if (visited.test_and_set(v)) continue;
+            ++ndis;
+            consider(space.dist(q, v), v);
+        }
+    }
+    std::sort_heap(best.begin(), best.end());
+    result = std::move(best);
+    return ndis;
+}
+
 /// Neighbor selection. `candidates` must be sorted ascending by distance to the node.
 ///   heuristic=false: keep the closest `max_degree` (plain k-NN edges).
 ///   heuristic=true : drop a candidate if some neighbor kept so far is strictly closer to it

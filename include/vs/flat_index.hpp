@@ -35,6 +35,11 @@ public:
     void add(MatrixView<float> vectors) override;
     SearchResult search(MatrixView<float> queries, std::size_t k, const SearchParams& params) const override;
 
+    bool supports_filters() const override { return true; }
+    bool supports_deletes() const override { return true; }
+    void remove(const std::vector<label_t>& labels) override;
+    std::size_t live_size() const override { return rows_ - deleted_count_; }
+
     Storage storage() const { return storage_; }
 
 protected:
@@ -50,6 +55,8 @@ private:
     Matrix<float> f32_;           // storage=fp32
     std::vector<half_t> f16_;     // storage=fp16, rows_ * dim values
     std::vector<float> norms_;    // squared L2 norm of each stored vector (gemm L2)
+    std::vector<char> deleted_;   // tombstones
+    std::size_t deleted_count_ = 0;
 };
 
 }  // namespace vs

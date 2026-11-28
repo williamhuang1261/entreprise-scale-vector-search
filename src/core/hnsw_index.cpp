@@ -162,8 +162,19 @@ void HnswIndex::insert(std::uint32_t node, detail::VisitedSet& visited) {
     }
 }
 
+void HnswIndex::remove(const std::vector<label_t>& labels) {
+    for (const label_t l : labels) {
+        if (l < 0 || static_cast<std::size_t>(l) >= n_) throw std::out_of_range("hnsw remove: unknown label");
+        if (!deleted_[static_cast<std::size_t>(l)]) {
+            deleted_[static_cast<std::size_t>(l)] = 1;
+            ++deleted_count_;
+        }
+    }
+}
+
 void HnswIndex::insert_range(std::size_t begin, std::size_t end) {
     levels_.resize(end);
+    deleted_.resize(end, 0);
     upper_.resize(end);
     level0_.resize(end * (m0_ + 1), 0);
     assign_levels(begin, end);
@@ -195,6 +206,8 @@ void HnswIndex::build_owned(Matrix<float>&& base) {
     levels_.clear();
     level0_.clear();
     upper_.clear();
+    deleted_.clear();
+    deleted_count_ = 0;
     max_level_ = -1;
     insert_range(0, data_.rows());
 }
@@ -211,7 +224,14 @@ void HnswIndex::add(MatrixView<float> vectors) {
 
 SearchResult HnswIndex::search(MatrixView<float> queries, std::size_t k, const SearchParams& sp) const {
     const std::size_t ef = std::max(sp.params.get_size("ef", 64), k);
+    const std::string mode = sp.params.get_string("filter_mode", "in");
+    const std::size_t max_visits = sp.params.get_size("max_visits", 0);
     sp.params.require_all_used("hnsw search");
+    if (mode != "in" && mode != "post") throw std::invalid_argument("hnsw: filter_mode must be in or post");
+    const bool filtered = sp.filter != nullptr || deleted_count_ > 0;
+    auto accept = [&](std::uint32_t id, std::size_t q) {
+        return !(deleted_count_ > 0 && deleted_[id]) && !(sp.filter && !sp.filter->matches(id, q));
+    };
     check_dim(queries.dim, "hnsw search");
     SearchResult result(queries.rows, k);
     result.query_distances.assign(queries.rows, 0);
@@ -253,10 +273,20 @@ SearchResult HnswIndex::search(MatrixView<float> queries, std::size_t k, const S
                 }
             }
             const std::uint32_t entry[] = {current};
-            count += detail::beam_search(s, q, entry, ef, *visited, [&](std::uint32_t u) {
+            auto edges = [&](std::uint32_t u) {
                 const std::uint32_t* e = links(u, 0);
                 return std::span<const std::uint32_t>(e + 1, e[0]);
-            }, found);
+            };
+            if (!filtered) {
+                count += detail::beam_search(s, q, entry, ef, *visited, edges, found);
+            } else if (mode == "post") {  // ordinary search, then drop what does not match
+                count += detail::beam_search(s, q, entry, ef, *visited, edges, found);
+                std::erase_if(found, [&](const Candidate& c) { return !accept(c.id, qi); });
+            } else {  // traverse everything, return only matching (deleted nodes still route)
+                count += detail::filtered_beam_search(s, q, entry, ef, *visited, edges,
+                                                      [&](std::uint32_t id) { return accept(id, qi); }, found,
+                                                      max_visits ? max_visits : SIZE_MAX);
+            }
             float* dist = result.distances_row(qi);
             label_t* lab = result.labels_row(qi);
             for (std::size_t j = 0; j < k && j < found.size(); ++j) {
@@ -298,6 +328,8 @@ void HnswIndex::load_payload(BinaryReader& in) {
     }
     entry_ = in.pod<std::uint32_t>();
     max_level_ = in.pod<std::int32_t>();
+    deleted_.assign(n_, 0);
+    deleted_count_ = 0;
     visited_->reset(n_);
 }
 

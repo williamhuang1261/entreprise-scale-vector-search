@@ -29,10 +29,13 @@ endif()
 
 add_library(vs_core STATIC
     src/core/bench.cpp
+    src/core/cluster.cpp
+    src/core/cluster_experiments.cpp
     src/core/dataset.cpp
     src/core/disk.cpp
     src/core/diskann_index.cpp
     src/core/distance.cpp
+    src/core/experiments.cpp
     src/core/flat_index.cpp
     src/core/hnsw_index.cpp
     src/core/index.cpp
@@ -52,7 +55,9 @@ add_library(vs_core STATIC
     src/core/synthetic.cpp
     src/core/stream.cpp
     src/core/system.cpp
-    src/core/vamana_index.cpp)
+    src/core/text.cpp
+    src/core/vamana_index.cpp
+    src/core/wal.cpp)
 target_include_directories(vs_core PUBLIC include)
 target_link_libraries(vs_core PUBLIC Threads::Threads)
 if(APPLE)
@@ -92,6 +97,8 @@ if(VS_BUILD_TESTS)
         tests/test_metrics.cpp
         tests/test_params.cpp
         tests/test_quant.cpp
+        tests/test_realworld.cpp
+        tests/test_cluster.cpp
         src/cli/args.cpp
         tests/test_ann.cpp
         tests/test_args.cpp)
