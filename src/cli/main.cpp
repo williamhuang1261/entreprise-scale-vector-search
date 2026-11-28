@@ -1,5 +1,6 @@
 // vsearch: command-line entry point for building, searching and benchmarking indexes.
 
+#include <csignal>
 #include <cstdio>
 #include <cstring>
 #include <random>
@@ -10,6 +11,7 @@
 
 #include "args.hpp"
 #include "vs/bench.hpp"
+#include "vs/cluster.hpp"
 #include "vs/dataset.hpp"
 #include "vs/disk.hpp"
 #include "vs/experiments.hpp"
@@ -55,6 +57,10 @@ commands:
                                BM25, vector, RRF and linear fusion scored on relevance judgments
   walbench [--records=2000] [--modes=none,fsync,fullfsync] [--groups=1,10,100]
                                write-ahead-log append cost per durability level
+  serve --vectors=F.fbin --ids=F.ibin [--index=hnsw] [--metric=l2] [--cores=1] [--port=0]
+                               run one shard server (prints "ready PORT")
+  cluster --dataset=NAME [--experiment=sharding,shardk,scaling,tail,failover] [--shards=1,2,4,8]
+                               distributed search on a local cluster of shard-server processes
   bench --dataset=NAME --index=TYPE  full benchmark: recall, QPS, latency, memory
       [--build=k=v,...]        index build parameters
       [--search=k=v1|v2,...]   search parameter sweep (cartesian product)
@@ -392,6 +398,62 @@ int cmd_walbench(const Args& args) {
     return status;
 }
 
+int cmd_serve(const Args& args) {
+    const auto vectors = vs::load_vectors(require(args, "vectors"));
+    const auto ids = vs::load_neighbors(require(args, "ids"));
+    const auto metric = vs::parse_metric(args.get("metric", "l2"));
+    const auto type = args.get("index", "hnsw");
+    const auto build = args.get("build");
+    const auto cores = args.get_size("cores", 1);
+    const auto port = static_cast<std::uint16_t>(args.get_size("port", 0));
+    const auto threads = args.get_size("threads", 0);
+    args.finish();
+    auto index = vs::make_index(type, {metric, vectors.dim(), threads, vs::Params::parse(build)});
+    index->build(vectors);
+    std::vector<vs::label_t> global(ids.data(), ids.data() + ids.rows() * ids.dim());
+    std::signal(SIGPIPE, SIG_IGN);
+    vs::cluster::ShardServer server(std::move(index), std::move(global), cores);
+    std::cout << "ready " << server.start(port) << std::endl;
+    server.wait();
+    return 0;
+}
+
+int cmd_cluster(const Args& args) {
+    const auto name = require(args, "dataset");
+    auto options = load_options(args, true);
+    vs::ClusterOptions o;
+    o.index_type = args.get("index", o.index_type);
+    o.build_spec = args.get("build");
+    o.search_spec = args.get("search", o.search_spec);
+    o.shard_counts.clear();
+    for (const double s : parse_doubles(args.get("shards", "1,2,4,8"))) o.shard_counts.push_back(static_cast<std::size_t>(s));
+    o.k = args.get_size("k", o.k);
+    o.clients = args.get_size("clients", 0);
+    o.duration_s = args.get_double("duration", o.duration_s);
+    o.straggler_prob = args.get_double("straggler-prob", o.straggler_prob);
+    o.straggler_ms = args.get_double("straggler-ms", o.straggler_ms);
+    o.exe = vs::cluster::current_executable();
+    o.work_dir = args.get("work-dir", (data_dir(args) / "cluster-tmp").string());
+    const auto experiments = parse_words(args.get("experiment", "sharding,shardk,scaling,tail,failover"));
+    const std::string prefix = args.get("csv-prefix", "results/cluster-");
+    const bool csv = !args.flag("no-csv");
+    const auto dir = data_dir(args);
+    args.finish();
+    const auto ds = vs::load_dataset(dir, name, options);
+    for (const auto& experiment : experiments) {
+        std::cerr << "[cluster] " << experiment << "\n";
+        const auto rows = vs::run_cluster_experiment(ds, experiment, o);
+        std::cout << "\n" << experiment << "\n" << vs::format_rows(rows);
+        if (csv) {
+            const fs::path path = prefix + experiment + ".csv";
+            vs::append_rows_csv(path, rows);
+            std::cout << "appended " << rows.size() << " row(s) to " << path.string() << "\n";
+        }
+    }
+    std::filesystem::remove_all(o.work_dir);
+    return 0;
+}
+
 int cmd_bench(const Args& args, bool quick) {
     const auto name = require(args, "dataset");
     const auto options = load_options(args, true);
@@ -472,6 +534,8 @@ int main(int argc, char** argv) {
         if (command == "churn") return cmd_churn(args);
         if (command == "hybrid") return cmd_hybrid(args);
         if (command == "walbench") return cmd_walbench(args);
+        if (command == "serve") return cmd_serve(args);
+        if (command == "cluster") return cmd_cluster(args);
         std::cerr << "unknown command '" << command << "'\n\n" << kUsage;
         return 1;
     } catch (const std::exception& e) {

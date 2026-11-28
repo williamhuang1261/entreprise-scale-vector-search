@@ -29,6 +29,8 @@ endif()
 
 add_library(vs_core STATIC
     src/core/bench.cpp
+    src/core/cluster.cpp
+    src/core/cluster_experiments.cpp
     src/core/dataset.cpp
     src/core/disk.cpp
     src/core/diskann_index.cpp
@@ -96,6 +98,7 @@ if(VS_BUILD_TESTS)
         tests/test_params.cpp
         tests/test_quant.cpp
         tests/test_realworld.cpp
+        tests/test_cluster.cpp
         src/cli/args.cpp
         tests/test_ann.cpp
         tests/test_args.cpp)

@@ -18,6 +18,7 @@ All numbers are from a MacBook Pro with an Apple M4 (4 performance + 6 efficienc
 | [4](docs/phase4.md) | Compression | **100M vectors in 6.3 GiB**, streamed from the network into IVF-PQ: 81% recall at 1,771 queries/s |
 | [5](docs/phase5.md) | Beyond RAM | Search from SSD at 99% recall in **0.67 ms**, using one round trip of parallel reads. A graph on SSD uses 12x less RAM but needs 13 sequential round trips |
 | [6](docs/phase6.md) | Real-world features | **No recall loss after replacing the whole index twice** through deletes and inserts. Filter-aware traversal keeps 0.97+ recall where post-filtering falls to 0.26. Hybrid keyword + vector search beats both alone (nDCG@10 0.741 vs. 0.720 and 0.664) |
+| [7](docs/phase7.md) | Distributed search | Replicas scale throughput **2.9x on 4 servers**. Hedged requests cut p99 from 13 ms to **0.68 ms** under stragglers. Fetching 4 of 10 results from each of 8 shards keeps 0.995 recall |
 
 Each method also has a one-page performance report in [docs/methods](docs/methods/README.md).
 
@@ -69,7 +70,7 @@ The project progresses from simple to novel. One machine comes first, then sever
 | 4 | Compression: scalar, binary, product and RaBitQ quantization, IVF-PQ, streaming builds | Done |
 | 5 | Beyond RAM: memory hierarchy, SSD-resident graph (DiskANN-style), vectors on SSD for re-ranking | Done |
 | 6 | Real-world features: inserts and deletes, filtered search, hybrid keyword + vector search, write-ahead log | Done |
-| 7 | Distributed search: sharding, routing, replication, tail latency | Planned |
+| 7 | Distributed search: sharding, routing, replication, tail latency | Done |
 | 8 | Research directions: adaptive per-query effort, learned routing, time-aware indexes, energy per query | Planned |
 
 ## How it is built
@@ -101,6 +102,7 @@ include/vs/        public headers of the core library
   text.hpp           tokenizer, BM25, rank fusion (RRF, weighted), nDCG / recall / MRR
   wal.hpp            write-ahead log for inserts and deletes, crash recovery
   experiments.hpp    filtered-search, update-churn, hybrid and WAL experiments
+  cluster.hpp        shard servers, scatter-gather coordinator (routing, replicas, hedging, failover)
   dataset.hpp        dataset manifests, loading, cached ground truth
   bench.hpp          benchmark harness (recall, throughput, latency, memory)
 src/core/          core library implementation (vs_core)
@@ -148,6 +150,8 @@ A few examples:
 ./build/vsearch filter --dataset=sift --index=hnsw --mode=far --selectivity=0.1,0.01
 # keyword, vector and hybrid retrieval scored on relevance judgments
 .venv/bin/python scripts/prepare_beir.py --dataset scifact && ./build/vsearch hybrid --dataset=scifact
+# a local cluster of shard-server processes: sharding, throughput, hedging, failover
+./build/vsearch cluster --dataset=sift --experiment=sharding,scaling,tail --shards=1,2,4,8
 ```
 
 ### Benchmark methodology

@@ -61,4 +61,23 @@ struct WalBenchOptions {
 /// Append single-vector insert records under each sync mode and group-commit size.
 std::vector<ExperimentRow> run_wal_benchmark(const WalBenchOptions& o);
 
+struct ClusterOptions {
+    std::string index_type = "hnsw", build_spec, search_spec = "ef=64";
+    std::vector<std::size_t> shard_counts{1, 2, 4, 8};
+    std::size_t k = 10;
+    std::size_t clients = 0;     ///< closed-loop client threads for throughput runs (0 = 4 per server, up to 48)
+    double duration_s = 2.0;     ///< length of each throughput run
+    double straggler_prob = 0.01, straggler_ms = 10;  ///< tail experiment
+    std::filesystem::path exe;   ///< the vsearch binary, started as shard servers
+    std::filesystem::path work_dir = "data/cluster-tmp";
+    std::uint64_t seed = 1;
+};
+/// Experiments on a local cluster of shard-server processes:
+///   sharding  random vs. cluster (k-means) sharding: recall, shards per query, load balance
+///   shardk    results fetched per shard vs. global recall, with a probability model
+///   scaling   closed-loop throughput vs. replicas and shards
+///   tail      tail latency with injected stragglers, with and without hedged requests
+///   failover  a server is killed mid-run, with and without a replica
+std::vector<ExperimentRow> run_cluster_experiment(const Dataset& ds, const std::string& experiment, const ClusterOptions& o);
+
 }  // namespace vs
