@@ -34,6 +34,8 @@ struct Filter {
 
     bool matches(label_t label, std::size_t query) const {
         const std::size_t i = lo.size() == 1 ? 0 : query;
+        // Vectors added after the attributes were assigned have none, so they never match.
+        if (label < 0 || static_cast<std::size_t>(label) >= attributes->size()) return false;
         const std::int32_t v = (*attributes)[static_cast<std::size_t>(label)];
         return v >= lo[i] && v <= hi[i];
     }

@@ -13,6 +13,7 @@
 #include "vs/wal.hpp"
 
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <set>
@@ -227,4 +228,41 @@ TEST_CASE("WAL: replay restores the updates; a torn or corrupted tail is ignored
     CHECK(bad.records < 6);
     CHECK(crc32("123456789", 9) == 0xCBF43926u);  // the standard CRC-32 check value
     CHECK_THROWS(parse_sync_mode("eventually"));
+}
+
+TEST_CASE("WAL: a record with a valid checksum but inconsistent sizes is rejected, not read past") {
+    test::TempDir tmp;
+    const auto path = (tmp.path() / "bad-sizes.wal").string();
+    // An insert record claiming 1000 rows of 8 floats with only 16 bytes of payload.
+    std::vector<std::uint8_t> payload(16, 0);
+    const std::uint64_t rows = 1000, dim = 8, len = payload.size();
+    std::memcpy(payload.data(), &rows, 8);
+    std::memcpy(payload.data() + 8, &dim, 8);
+    const std::uint32_t magic = 0x4C415756, op = 1;
+    std::vector<std::uint8_t> header(12);
+    std::memcpy(header.data(), &op, 4);
+    std::memcpy(header.data() + 4, &len, 8);
+    const std::uint32_t crc = crc32(payload.data(), payload.size(), crc32(header.data(), header.size()));
+    {
+        std::ofstream out(path, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(&magic), 4);
+        out.write(reinterpret_cast<const char*>(header.data()), 12);
+        out.write(reinterpret_cast<const char*>(payload.data()), 16);
+        out.write(reinterpret_cast<const char*>(&crc), 4);
+    }
+    FlatIndex index({Metric::L2, 8, 0, {}});
+    const auto r = replay_wal(path, index);
+    CHECK(r.torn_tail);
+    CHECK(r.records == 0);
+    CHECK(index.size() == 0);
+}
+
+TEST_CASE("filters: vectors added after the attributes were assigned never match") {
+    Data d(500);
+    std::vector<std::int32_t> attr(400, 1);  // only the first 400 vectors have an attribute
+    FlatIndex flat({Metric::L2, 24, 0, {}});
+    flat.build(d.base);
+    const Filter f{&attr, {1}, {1}};
+    const auto r = flat.search(d.queries, 10, {0, {}, &f});
+    for (const auto l : r.labels) CHECK(l < 400);
 }

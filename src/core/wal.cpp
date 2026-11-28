@@ -138,22 +138,30 @@ WalReplayResult replay_wal(const std::string& path, Index& index) {
             r.torn_tail = true;
             break;
         }
-        if (op == kInsert) {
-            std::uint64_t rows, dim;
+        // A record whose checksum is right but whose sizes disagree with its length was written
+        // wrongly: treat it like corruption rather than read past it.
+        bool consistent = false;
+        std::uint64_t rows = 0, dim = 0, count = 0;
+        if (op == kInsert && len >= 16) {
             std::memcpy(&rows, payload.data(), 8);
             std::memcpy(&dim, payload.data() + 8, 8);
+            consistent = dim > 0 && rows <= (len - 16) / sizeof(float) / dim && 16 + rows * dim * sizeof(float) == len;
+        } else if (op == kDelete && len >= 8) {
+            std::memcpy(&count, payload.data(), 8);
+            consistent = count <= (len - 8) / sizeof(label_t) && 8 + count * sizeof(label_t) == len;
+        }
+        if (!consistent) {
+            r.torn_tail = true;
+            break;
+        }
+        if (op == kInsert) {
             index.add({reinterpret_cast<const float*>(payload.data() + 16), static_cast<std::size_t>(rows), static_cast<std::size_t>(dim)});
             r.inserted += static_cast<std::size_t>(rows);
-        } else if (op == kDelete) {
-            std::uint64_t count;
-            std::memcpy(&count, payload.data(), 8);
+        } else {
             std::vector<label_t> labels(static_cast<std::size_t>(count));
             std::memcpy(labels.data(), payload.data() + 8, labels.size() * sizeof(label_t));
             index.remove(labels);
             r.deleted += labels.size();
-        } else {
-            r.torn_tail = true;
-            break;
         }
         ++r.records;
         r.valid_bytes = static_cast<std::uint64_t>(in.tellg());

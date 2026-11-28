@@ -98,6 +98,10 @@ int connect_local(std::uint16_t port) {
         throw std::runtime_error("cannot connect to shard server on port " + std::to_string(port));
     }
     configure_socket(fd);
+    if (fd >= FD_SETSIZE) {  // the coordinator waits with select()
+        ::close(fd);
+        throw std::runtime_error("too many open connections for select()");
+    }
     return fd;
 }
 
@@ -120,7 +124,7 @@ bool read_frame(int fd, Frame& frame) {
     std::memcpy(&frame.op, header + 4, 4);
     std::memcpy(&frame.id, header + 8, 8);
     std::memcpy(&len, header + 16, 8);
-    if (magic != kMagic || len > (1ull << 32)) return false;
+    if (magic != kMagic || len > (1ull << 30)) return false;  // 1 GiB: far above any real message
     frame.payload.resize(static_cast<std::size_t>(len));
     return read_exact(fd, frame.payload.data(), frame.payload.size());
 }
@@ -262,9 +266,13 @@ void ShardServer::handle(const Job& job) {
         switch (req.op) {
             case kSearch: {
                 const auto k = in.get<std::uint32_t>(), nq = in.get<std::uint32_t>(), dim = in.get<std::uint32_t>();
-                std::string spec(in.get<std::uint32_t>(), '\0');
+                const auto spec_len = in.get<std::uint32_t>();
+                if (spec_len > req.payload.size()) throw std::runtime_error("malformed message");
+                std::string spec(spec_len, '\0');
                 in.bytes(spec.data(), spec.size());
                 if (dim != index_->dim()) throw std::invalid_argument("dimension mismatch");
+                if (static_cast<std::uint64_t>(nq) * dim * sizeof(float) > req.payload.size())
+                    throw std::runtime_error("malformed message");
                 std::vector<float> queries(static_cast<std::size_t>(nq) * dim);
                 in.bytes(queries.data(), queries.size() * sizeof(float));
                 // Injected delay first, without holding a core: a slow network or a paused process.
@@ -491,20 +499,25 @@ QueryResult Coordinator::search(const float* query, std::size_t dim, std::size_t
     // A replica died: retry each of its pending requests on another replica.
     auto replica_lost = [&](std::size_t shard, std::size_t rep) {
         replicas_[shard][rep].alive = false;
+        // Collect first: dispatching inserts into `sent`, which would invalidate an iterator.
+        std::vector<std::size_t> orphaned;
         for (auto it = sent.begin(); it != sent.end();) {
             if (states[it->second.state].shard == shard && it->second.replica == rep) {
-                ShardState& st = states[it->second.state];
-                --st.outstanding;
+                --states[it->second.state].outstanding;
+                orphaned.push_back(it->second.state);
                 it = sent.erase(it);
-                if (!st.done && st.outstanding == 0) {
-                    if (dispatch(static_cast<std::size_t>(&st - states.data()))) ++result.retries;
-                    else {
-                        st.done = true;
-                        ++result.failed_shards;
-                    }
-                }
             } else {
                 ++it;
+            }
+        }
+        for (const std::size_t i : orphaned) {
+            ShardState& st = states[i];
+            if (st.done || st.outstanding > 0) continue;
+            if (dispatch(i)) {
+                ++result.retries;
+            } else {
+                st.done = true;
+                ++result.failed_shards;
             }
         }
     };
