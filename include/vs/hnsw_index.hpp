@@ -4,6 +4,7 @@
 #include <mutex>
 #include <vector>
 
+#include "vs/adaptive.hpp"
 #include "vs/index.hpp"
 
 namespace vs {
@@ -30,6 +31,7 @@ struct GraphSpace;
 ///   filter_mode=in|post    with a filter (or deletions): in = traverse all nodes, return only
 ///                          matching ones; post = ordinary search, then drop non-matching results
 ///   max_visits=0           in-filter: stop after this many distance computations (0 = no limit)
+///   patience=0             stop once the top k has not changed for this many expansions (0 = off)
 class HnswIndex final : public Index {
 public:
     explicit HnswIndex(IndexConfig config);
@@ -44,6 +46,10 @@ public:
     void build_owned(Matrix<float>&& base) override;
     void add(MatrixView<float> vectors) override;
     SearchResult search(MatrixView<float> queries, std::size_t k, const SearchParams& params) const override;
+
+    /// Two-stage search with a per-query beam width (see adaptive.hpp). No filters or deletions.
+    AdaptiveResult search_adaptive(MatrixView<float> queries, std::size_t k, const AdaptiveOptions& options,
+                                   std::size_t threads = 0) const;
 
     bool supports_filters() const override { return true; }
     bool supports_deletes() const override { return true; }
@@ -63,6 +69,8 @@ private:
     void insert_range(std::size_t begin, std::size_t end);
     void assign_levels(std::size_t begin, std::size_t end);
     detail::GraphSpace space() const;
+    /// Greedy descent through the upper layers: the bottom-layer entry point and its distance.
+    std::uint32_t descend(const detail::GraphSpace& s, const float* q, std::uint64_t& count, float& entry_dist) const;
 
     // parameters
     std::size_t m_, m0_, ef_construction_;

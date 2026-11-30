@@ -1,26 +1,70 @@
 # Vector search at an enterprise scale
 
-This project explores the techniques that make vector search work on very large datasets. It
-starts from brute force and works up to compressed indexes holding 100 million vectors on a
-laptop. Each technique is implemented from scratch in C++20 and measured the same way, against
-exact ground truth, on public benchmark datasets.
+A from-scratch study of the techniques that make vector search work at scale: exact search, approximate
+indexes, compression, SSD-resident indexes, production features, distributed search, and adaptive
+search effort as a research direction. Everything is implemented in C++20 and measured the same way,
+against exact ground truth, on public benchmark datasets. The project runs on a laptop, from brute force
+up to 100 million vectors.
 
-## Results at a glance
+## Highlights
 
-All numbers are from a MacBook Pro with an Apple M4 (4 performance + 6 efficiency cores) and 16 GB of RAM.
+- **Faster than FAISS and hnswlib.** The HNSW index answers a query in 0.055 ms at 96% recall on
+  SIFT1M, 1.5x faster than FAISS and 2.2x faster than hnswlib on the same machine.
+  [Phase 3](docs/phase3.md)
+- **100 million vectors on a 16 GB laptop.** Vectors are streamed from the network into a compressed
+  IVF-PQ index: 6.3 GiB, 1,771 queries/s. [Phase 4](docs/phase4.md)
+- **Search from SSD in 0.67 ms at 99% recall,** using one round trip of parallel reads.
+  [Phase 5](docs/phase5.md)
+- **Production features.** Inserts and deletes with no recall loss after replacing the whole index
+  twice, plus filtered search, hybrid keyword + vector search, and a crash-safe write-ahead log.
+  [Phase 6](docs/phase6.md)
+- **A distributed system with measured trade-offs.** Hedged requests cut p99 latency from 13 ms to
+  0.68 ms under stragglers. [Phase 7](docs/phase7.md)
+- **Research.** Per-query search effort is very uneven, and an oracle needs 4–5x less work than a
+  fixed setting. Learned policies recover part of that gap. [Phase 8](docs/phase8.md)
 
-| Phase | Topic | Headline result |
+![vsearch vs. hnswlib and FAISS](docs/figures/phase3-libs.png)
+
+**Built with:** C++20, ARM NEON SIMD, Apple Accelerate (BLAS/LAPACK), multithreading, TCP networking,
+CMake, Catch2 (also run under AddressSanitizer and UBSan), and Python (NumPy, Matplotlib) for data
+preparation and figures.
+
+All numbers are from a MacBook Pro with an Apple M4 (4 performance + 6 efficiency cores) and 16 GB
+of RAM.
+
+## Reports
+
+### Phase write-ups
+
+Each write-up covers what was built, the results with figures, what they mean, and how to reproduce them.
+
+| Phase | Write-up | Key result |
 |---|---|---|
-| [0](docs/phase0.md) | Foundations | A benchmark harness that checks every result against exact neighbors. Laptop timings vary by under 3% between runs |
-| [1](docs/phase1.md) | Fast exact search | Brute force on SIFT1M goes from 34 to **4,308 queries/s (126x)**, using SIMD, matrix multiplication and a cheaper top-k selection |
-| [2](docs/phase2.md) | Classic approximate search | IVF beats the fastest exact search **9.3x** at 98% recall. k-d trees and LSH lose to brute force at high recall |
-| [3](docs/phase3.md) | Graph indexes | HNSW answers a query in **0.055 ms** at 96% recall, faster than FAISS (1.5x) and hnswlib (2.2x) on the same machine |
-| [4](docs/phase4.md) | Compression | **100M vectors in 6.3 GiB**, streamed from the network into IVF-PQ: 81% recall at 1,771 queries/s |
-| [5](docs/phase5.md) | Beyond RAM | Search from SSD at 99% recall in **0.67 ms**, using one round trip of parallel reads. A graph on SSD uses 12x less RAM but needs 13 sequential round trips |
-| [6](docs/phase6.md) | Real-world features | **No recall loss after replacing the whole index twice** through deletes and inserts. Filter-aware traversal keeps 0.97+ recall where post-filtering falls to 0.26. Hybrid keyword + vector search beats both alone (nDCG@10 0.741 vs. 0.720 and 0.664) |
-| [7](docs/phase7.md) | Distributed search | Replicas scale throughput **2.9x on 4 servers**. Hedged requests cut p99 from 13 ms to **0.68 ms** under stragglers. Fetching 4 of 10 results from each of 8 shards keeps 0.995 recall |
+| 0 | [Foundations](docs/phase0.md) | A benchmark harness that checks every result against exact neighbors. Timings vary by under 3% between runs |
+| 1 | [Fast exact search](docs/phase1.md) | Brute force on SIFT1M goes from 34 to **4,308 queries/s (126x)** with SIMD, matrix multiplication and a cheaper top-k |
+| 2 | [Classic approximate search](docs/phase2.md) | IVF beats the fastest exact search **9.3x** at 98% recall. k-d trees and LSH lose to brute force |
+| 3 | [Graph indexes](docs/phase3.md) | HNSW at **0.055 ms** per query and 96% recall, faster than FAISS and hnswlib |
+| 4 | [Compression](docs/phase4.md) | **100M vectors in 6.3 GiB**: 81% recall at 1,771 queries/s |
+| 5 | [Beyond RAM](docs/phase5.md) | **0.67 ms** from SSD at 99% recall. A graph on SSD uses 12x less RAM |
+| 6 | [Real-world features](docs/phase6.md) | **No recall loss** after replacing the index twice. Filter-aware search keeps 0.97+ recall. Hybrid search beats keyword and vector search alone |
+| 7 | [Distributed search](docs/phase7.md) | **2.9x** throughput on 4 replicas. Hedging cuts p99 from 13 ms to **0.68 ms** |
+| 8 | [Adaptive search effort](docs/phase8.md) | Query difficulty leaves **4–5x** headroom. A learned beam saves 13–18% of the work; a learned router probes up to 22% fewer partitions |
 
-Each method also has a one-page performance report in [docs/methods](docs/methods/README.md).
+### Method reports
+
+Each method has a one-page report on its performance, parameters, and when to use it. Headline numbers
+for all of them are in the [method index](docs/methods/README.md).
+
+| Area | Reports |
+|---|---|
+| Exact search | [Brute force](docs/methods/flat.md) |
+| Partitions and hashing | [Inverted file (IVF)](docs/methods/ivf.md) · [k-means](docs/methods/kmeans.md) · [k-d tree](docs/methods/kdtree.md) · [LSH](docs/methods/lsh.md) |
+| Graphs | [HNSW](docs/methods/hnsw.md) · [Vamana](docs/methods/vamana.md) |
+| Compression | [Scalar quantization](docs/methods/scalar-quantization.md) · [Binary](docs/methods/binary-quantization.md) · [Product quantization](docs/methods/pq.md) · [OPQ](docs/methods/opq.md) · [RaBitQ](docs/methods/rabitq.md) · [IVF-PQ](docs/methods/ivfpq.md) |
+| Beyond RAM | [DiskANN-style SSD graph](docs/methods/diskann.md) |
+| Production features | [Filtered search](docs/methods/filtered-search.md) · [Updates](docs/methods/updates.md) · [Hybrid search](docs/methods/hybrid-search.md) · [Write-ahead log](docs/methods/wal.md) |
+| Distributed search | [Sharding](docs/methods/sharding.md) · [Replication and hedging](docs/methods/replication.md) |
+| Research | [Adaptive search effort](docs/methods/adaptive-effort.md) · [Learned routing](docs/methods/learned-routing.md) |
 
 ## The problem
 
@@ -57,22 +101,6 @@ As datasets grow, vector search runs into four bottlenecks:
 Datasets only grow, and searches still reach back to the oldest content, so search must stay fast
 and accurate across millions, billions and eventually trillions of vectors.
 
-## Roadmap
-
-The project progresses from simple to novel. One machine comes first, then several.
-
-| Phase | Topic | Status |
-|---|---|---|
-| 0 | Foundations: datasets, ground truth, benchmark harness, CLI | Done |
-| 1 | Brute force, made fast: SIMD, threads, matrix multiplication, memory bandwidth | Done |
-| 2 | Classic approximate search: k-d tree, LSH, k-means, IVF | Done |
-| 3 | Graph indexes: HNSW, Vamana (DiskANN) | Done |
-| 4 | Compression: scalar, binary, product and RaBitQ quantization, IVF-PQ, streaming builds | Done |
-| 5 | Beyond RAM: memory hierarchy, SSD-resident graph (DiskANN-style), vectors on SSD for re-ranking | Done |
-| 6 | Real-world features: inserts and deletes, filtered search, hybrid keyword + vector search, write-ahead log | Done |
-| 7 | Distributed search: sharding, routing, replication, tail latency | Done |
-| 8 | Research directions: adaptive per-query effort, learned routing, time-aware indexes, energy per query | Planned |
-
 ## How it is built
 
 The `vsearch` command-line tool and the benchmark harness work with any index through one small
@@ -103,6 +131,7 @@ include/vs/        public headers of the core library
   wal.hpp            write-ahead log for inserts and deletes, crash recovery
   experiments.hpp    filtered-search, update-churn, hybrid and WAL experiments
   cluster.hpp        shard servers, scatter-gather coordinator (routing, replicas, hedging, failover)
+  adaptive.hpp       per-query search effort: query features, effort model, two-stage HNSW search
   dataset.hpp        dataset manifests, loading, cached ground truth
   bench.hpp          benchmark harness (recall, throughput, latency, memory)
 src/core/          core library implementation (vs_core)
@@ -152,6 +181,9 @@ A few examples:
 .venv/bin/python scripts/prepare_beir.py --dataset scifact && ./build/vsearch hybrid --dataset=scifact
 # a local cluster of shard-server processes: sharding, throughput, hedging, failover
 ./build/vsearch cluster --dataset=sift --experiment=sharding,scaling,tail --shards=1,2,4,8
+# per-query search effort and learned routing
+./build/vsearch adaptive --dataset=glove-100 --max-queries=2000
+./build/vsearch routing --dataset=sift --partitions=8,32
 ```
 
 ### Benchmark methodology

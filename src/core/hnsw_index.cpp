@@ -226,6 +226,7 @@ SearchResult HnswIndex::search(MatrixView<float> queries, std::size_t k, const S
     const std::size_t ef = std::max(sp.params.get_size("ef", 64), k);
     const std::string mode = sp.params.get_string("filter_mode", "in");
     const std::size_t max_visits = sp.params.get_size("max_visits", 0);
+    const std::size_t patience = sp.params.get_size("patience", 0);
     sp.params.require_all_used("hnsw search");
     if (mode != "in" && mode != "post") throw std::invalid_argument("hnsw: filter_mode must be in or post");
     const bool filtered = sp.filter != nullptr || deleted_count_ > 0;
@@ -253,31 +254,20 @@ SearchResult HnswIndex::search(MatrixView<float> queries, std::size_t k, const S
                 normalize(qn.data(), dim());
                 q = qn.data();
             }
-            std::uint64_t count = 1;
-            std::uint32_t current = entry_;
-            float current_dist = s.dist(q, current);
-            for (int l = max_level_; l > 0; --l) {
-                bool moved = true;
-                while (moved) {
-                    moved = false;
-                    const std::uint32_t* e = links(current, l);
-                    for (std::uint32_t j = 1; j <= e[0]; ++j) {
-                        const float d = s.dist(q, e[j]);
-                        ++count;
-                        if (d < current_dist) {
-                            current_dist = d;
-                            current = e[j];
-                            moved = true;
-                        }
-                    }
-                }
-            }
-            const std::uint32_t entry[] = {current};
+            std::uint64_t count = 0;
+            float entry_dist;
+            const std::uint32_t entry[] = {descend(s, q, count, entry_dist)};
             auto edges = [&](std::uint32_t u) {
                 const std::uint32_t* e = links(u, 0);
                 return std::span<const std::uint32_t>(e + 1, e[0]);
             };
-            if (!filtered) {
+            if (!filtered && patience > 0) {
+                detail::ResumableBeamSearch search(s, q, *visited, k);
+                search.seed(entry);
+                search.run(ef, edges, patience);
+                count += search.distances();
+                found = search.best(ef);
+            } else if (!filtered) {
                 count += detail::beam_search(s, q, entry, ef, *visited, edges, found);
             } else if (mode == "post") {  // ordinary search, then drop what does not match
                 count += detail::beam_search(s, q, entry, ef, *visited, edges, found);
@@ -301,6 +291,154 @@ SearchResult HnswIndex::search(MatrixView<float> queries, std::size_t k, const S
     });
     result.distance_computations = ndis.load();
     return result;
+}
+
+std::uint32_t HnswIndex::descend(const detail::GraphSpace& s, const float* q, std::uint64_t& count, float& entry_dist) const {
+    std::uint32_t current = entry_;
+    float current_dist = s.dist(q, current);
+    ++count;
+    for (int l = max_level_; l > 0; --l) {
+        bool moved = true;
+        while (moved) {
+            moved = false;
+            const std::uint32_t* e = links(current, l);
+            for (std::uint32_t j = 1; j <= e[0]; ++j) {
+                const float d = s.dist(q, e[j]);
+                ++count;
+                if (d < current_dist) {
+                    current_dist = d;
+                    current = e[j];
+                    moved = true;
+                }
+            }
+        }
+    }
+    entry_dist = current_dist;
+    return current;
+}
+
+namespace {
+
+/// Features of a query from the first stage of its search (L2 graph space: squared distances).
+QueryFeatures describe(const detail::ResumableBeamSearch& search, std::size_t k, float entry_dist,
+                       std::vector<std::uint32_t>& previous_topk) {
+    constexpr double kTiny = 1e-12;
+    QueryFeatures f;
+    const auto beam = search.beam();  // unordered; front() is the farthest
+    if (beam.empty()) return f;
+    const auto top = search.best(k);  // ascending
+    auto radius = [&](float d) { return std::sqrt(std::max<double>(d, 0.0)) + kTiny; };
+    const std::size_t kk = top.size();
+    const double r1 = radius(top.front().dist), rk = radius(top.back().dist), rlast = radius(beam.front().dist);
+    f.v[0] = std::log(r1);
+    f.v[1] = std::log(rk / r1);
+    f.v[2] = std::log(rlast / rk);
+    // Maximum-likelihood LID (Levina & Bickel) over the beam's distances.
+    double acc = 0;
+    for (const auto& c : beam) acc += std::log(radius(c.dist) / rlast);
+    const double mean = acc / static_cast<double>(std::max<std::size_t>(1, beam.size() - 1));
+    f.v[3] = mean < -kTiny ? std::min(-1.0 / mean, 1000.0) : 1000.0;
+    f.v[4] = std::log(static_cast<double>(search.distances()) + 1);
+    f.v[5] = search.late_improvements();
+    f.v[6] = std::log(radius(entry_dist) / r1);
+    f.v[7] = std::log2(static_cast<double>(search.beam_width()));
+    std::vector<std::uint32_t> topk;
+    for (std::size_t i = 0; i < kk; ++i) topk.push_back(top[i].id);
+    std::size_t kept = 0;
+    for (const auto id : topk) kept += std::find(previous_topk.begin(), previous_topk.end(), id) != previous_topk.end();
+    f.v[8] = previous_topk.empty() ? 1.0 : 1.0 - static_cast<double>(kept) / static_cast<double>(kk);
+    previous_topk = std::move(topk);
+    return f;
+}
+
+}  // namespace
+
+AdaptiveResult HnswIndex::search_adaptive(MatrixView<float> queries, std::size_t k, const AdaptiveOptions& o,
+                                          std::size_t threads) const {
+    check_dim(queries.dim, "hnsw adaptive search");
+    if (metric() == Metric::InnerProduct) throw std::invalid_argument("hnsw adaptive search: needs an l2 or cosine index");
+    if (deleted_count_ > 0) throw std::invalid_argument("hnsw adaptive search: not supported with deletions");
+    const std::size_t nq = queries.rows;
+    AdaptiveResult out;
+    out.result = SearchResult(nq, k);
+    out.result.query_distances.assign(nq, 0);
+    out.features.resize(nq);
+    out.chosen_ef.assign(nq, 0);
+    if (!o.trace.empty()) {
+        out.trace_labels.resize(nq);
+        out.trace_cost.resize(nq);
+        out.trace_features.resize(nq);
+    }
+    if (k == 0 || nq == 0 || n_ == 0) return out;
+    const detail::GraphSpace s = space();
+    const bool cosine = metric() == Metric::Cosine;
+    std::atomic<std::uint64_t> ndis{0};
+    parallel_chunks(nq, threads, 1, [&](std::size_t begin, std::size_t end) {
+        auto visited = (*visited_).get();
+        std::vector<float> qn(dim());
+        std::uint64_t local = 0;
+        for (std::size_t qi = begin; qi < end; ++qi) {
+            const float* q = queries.row(qi);
+            if (cosine) {
+                std::copy_n(q, dim(), qn.begin());
+                normalize(qn.data(), dim());
+                q = qn.data();
+            }
+            std::uint64_t upper = 0;
+            float entry_dist;
+            const std::uint32_t entry[] = {descend(s, q, upper, entry_dist)};
+            auto edges = [&](std::uint32_t u) {
+                const std::uint32_t* e = links(u, 0);
+                return std::span<const std::uint32_t>(e + 1, e[0]);
+            };
+            detail::ResumableBeamSearch search(s, q, *visited, k);
+            search.seed(entry);
+            search.run(o.ef0, edges, o.patience);
+            std::vector<std::uint32_t> previous;
+            out.features[qi] = describe(search, k, entry_dist, previous);
+            std::size_t ef = o.ef0;
+            const std::size_t ef_max = std::max(o.ef0, o.ef_max);
+            if (o.choose_ef && o.steps.empty()) {  // one-shot
+                ef = std::clamp(o.choose_ef(out.features[qi]), o.ef0, ef_max);
+                if (ef > o.ef0) search.run(ef, edges, o.patience);
+            } else if (o.choose_ef) {  // progressive: re-decide at every checkpoint
+                QueryFeatures feat = out.features[qi];
+                for (const std::size_t step : o.steps) {
+                    if (step <= ef) continue;
+                    if (step > ef_max || o.choose_ef(feat) <= ef) break;
+                    ef = step;
+                    search.run(ef, edges, o.patience);
+                    feat = describe(search, k, entry_dist, previous);
+                }
+            }
+            for (const std::size_t step : o.trace) {  // training: keep widening, record each step
+                if (step > ef) {
+                    ef = step;
+                    search.run(ef, edges, o.patience);
+                }
+                out.trace_features[qi].push_back(describe(search, k, entry_dist, previous));
+                std::vector<label_t> labels;
+                for (const auto& c : search.best(k)) labels.push_back(c.id);
+                out.trace_labels[qi].push_back(std::move(labels));
+                out.trace_cost[qi].push_back(upper + search.distances());
+            }
+            out.chosen_ef[qi] = ef;
+            const auto found = search.best(k);
+            float* dist = out.result.distances_row(qi);
+            label_t* lab = out.result.labels_row(qi);
+            for (std::size_t j = 0; j < found.size(); ++j) {
+                lab[j] = found[j].id;
+                dist[j] = cosine ? found[j].dist / 2 - 1 : found[j].dist;
+            }
+            const std::uint64_t count = upper + search.distances();
+            out.result.query_distances[qi] = static_cast<std::uint32_t>(count);
+            local += count;
+        }
+        (*visited_).put(std::move(visited));
+        ndis += local;
+    });
+    out.result.distance_computations = ndis.load();
+    return out;
 }
 
 void HnswIndex::save_payload(BinaryWriter& out) const {

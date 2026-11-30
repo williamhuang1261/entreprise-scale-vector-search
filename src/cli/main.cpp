@@ -61,6 +61,10 @@ commands:
                                run one shard server (prints "ready PORT")
   cluster --dataset=NAME [--experiment=sharding,shardk,scaling,tail,failover] [--shards=1,2,4,8]
                                distributed search on a local cluster of shard-server processes
+  adaptive --dataset=NAME [--experiment=effort,difficulty] [--ef0=16] [--target=1.0]
+                               per-query search effort on HNSW: fixed ef, patience, learned ef, oracle
+  routing --dataset=NAME [--partitions=8,32]
+                               which partitions hold a query's neighbors: centroids vs. a learned router
   bench --dataset=NAME --index=TYPE  full benchmark: recall, QPS, latency, memory
       [--build=k=v,...]        index build parameters
       [--search=k=v1|v2,...]   search parameter sweep (cartesian product)
@@ -454,6 +458,53 @@ int cmd_cluster(const Args& args) {
     return 0;
 }
 
+int cmd_adaptive(const Args& args) {
+    const auto name = require(args, "dataset");
+    auto options = load_options(args, true);
+    vs::AdaptiveExperimentOptions o;
+    o.build_spec = args.get("build");
+    o.k = args.get_size("k", o.k);
+    o.ef0 = args.get_size("ef0", o.ef0);
+    o.target = args.get_double("target", o.target);
+    o.threads = options.threads;
+    const auto experiments = parse_words(args.get("experiment", "effort,difficulty"));
+    const std::string prefix = args.get("csv-prefix", "results/adaptive-");
+    const bool csv = !args.flag("no-csv");
+    const auto dir = data_dir(args);
+    args.finish();
+    const auto ds = vs::load_dataset(dir, name, options);
+    const auto results = vs::run_adaptive_experiments(ds, experiments, o);
+    for (std::size_t i = 0; i < experiments.size(); ++i) {
+        const auto& experiment = experiments[i];
+        const auto& rows = results[i];
+        std::cout << "\n" << experiment << "\n" << vs::format_rows(rows);
+        if (csv) {
+            const fs::path path = prefix + experiment + ".csv";
+            vs::append_rows_csv(path, rows);
+            std::cout << "appended " << rows.size() << " row(s) to " << path.string() << "\n";
+        }
+    }
+    return 0;
+}
+
+int cmd_routing(const Args& args) {
+    const auto name = require(args, "dataset");
+    auto options = load_options(args, true);
+    vs::RoutingOptions o;
+    o.partitions.clear();
+    for (const double p : parse_doubles(args.get("partitions", "8,32"))) o.partitions.push_back(static_cast<std::size_t>(p));
+    o.k = args.get_size("k", o.k);
+    o.hidden = args.get_size("hidden", o.hidden);
+    o.epochs = args.get_size("epochs", o.epochs);
+    o.threads = options.threads;
+    const auto dir = data_dir(args);
+    const auto ds = vs::load_dataset(dir, name, options);
+    const auto rows = vs::run_routing_experiment(ds, o);
+    const auto status = report(rows, args, "results/routing.csv");
+    args.finish();
+    return status;
+}
+
 int cmd_bench(const Args& args, bool quick) {
     const auto name = require(args, "dataset");
     const auto options = load_options(args, true);
@@ -536,6 +587,8 @@ int main(int argc, char** argv) {
         if (command == "walbench") return cmd_walbench(args);
         if (command == "serve") return cmd_serve(args);
         if (command == "cluster") return cmd_cluster(args);
+        if (command == "adaptive") return cmd_adaptive(args);
+        if (command == "routing") return cmd_routing(args);
         std::cerr << "unknown command '" << command << "'\n\n" << kUsage;
         return 1;
     } catch (const std::exception& e) {

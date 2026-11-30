@@ -80,4 +80,32 @@ struct ClusterOptions {
 ///   failover  a server is killed mid-run, with and without a replica
 std::vector<ExperimentRow> run_cluster_experiment(const Dataset& ds, const std::string& experiment, const ClusterOptions& o);
 
+struct AdaptiveExperimentOptions {
+    std::string build_spec;      ///< HNSW build parameters
+    std::size_t k = 10, ef0 = 16, threads = 0;
+    double target = 1.0;         ///< per-query recall the effort model is trained to reach
+    std::vector<std::size_t> grid{16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1024};
+    std::vector<double> margins{-1, -0.5, 0, 0.5, 1, 1.5, 2, 3};  ///< added to the predicted log2(ef)
+    std::vector<std::size_t> patience{4, 8, 16, 32, 64, 128};
+};
+/// Adaptive per-query effort on HNSW. The first half of the queries trains the effort model,
+/// the second half is measured.
+///   effort      recall vs. cost for fixed ef, patience-based stopping, the learned per-query ef
+///               and the per-query oracle
+///   difficulty  how the ef each query needs is distributed, and what predicts it
+/// Returns one list of rows per requested experiment; all share one index and one trace.
+std::vector<std::vector<ExperimentRow>> run_adaptive_experiments(const Dataset& ds, const std::vector<std::string>& experiments,
+                                                                 const AdaptiveExperimentOptions& o);
+
+struct RoutingOptions {
+    std::vector<std::size_t> partitions{8, 32};
+    std::size_t k = 10, threads = 0, hidden = 256, epochs = 100;  ///< epochs: upper bound (early stopping)
+    std::uint64_t seed = 1;
+};
+/// Routing queries to k-means partitions (shards, or IVF lists): which partitions hold a query's
+/// nearest neighbors? Nearest-centroid ranking, a distance-ratio threshold, a finer routing table
+/// with several centroids per partition, and a small neural network trained on the base vectors.
+/// Recall assumes exact search inside every partition that is probed.
+std::vector<ExperimentRow> run_routing_experiment(const Dataset& ds, const RoutingOptions& o);
+
 }  // namespace vs
