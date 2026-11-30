@@ -28,6 +28,8 @@ if(NOT VS_GIT_COMMIT)
 endif()
 
 add_library(vs_core STATIC
+    src/core/adaptive.cpp
+    src/core/adaptive_experiments.cpp
     src/core/bench.cpp
     src/core/cluster.cpp
     src/core/cluster_experiments.cpp
@@ -52,6 +54,7 @@ add_library(vs_core STATIC
     src/core/params.cpp
     src/core/quant_index.cpp
     src/core/quantizers.cpp
+    src/core/routing.cpp
     src/core/synthetic.cpp
     src/core/stream.cpp
     src/core/system.cpp
@@ -99,6 +102,7 @@ if(VS_BUILD_TESTS)
         tests/test_quant.cpp
         tests/test_realworld.cpp
         tests/test_cluster.cpp
+        tests/test_adaptive.cpp
         src/cli/args.cpp
         tests/test_ann.cpp
         tests/test_args.cpp)
