@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
+import math
 import os
 import pathlib
 from collections import OrderedDict
@@ -27,6 +29,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FIGURES = ROOT / "docs" / "figures"
 FULL_RESULTS = ROOT / "results"
+WEB_FIGURES = ROOT / "dashboard" / "data" / "figures"  # interactive copies for the dashboard
 
 
 def capped_results() -> pathlib.Path:
@@ -153,11 +156,120 @@ def trend(args: argparse.Namespace) -> None:
 
 
 def save(fig, out, rect=None) -> None:
+    """Write the figure; a published figure (under docs/figures/) also gets an interactive copy."""
     fig.tight_layout(rect=rect)
     path = pathlib.Path(out)
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path)
     print(f"wrote {path}")
+    if path.resolve().parent == FIGURES.resolve():
+        WEB_FIGURES.mkdir(parents=True, exist_ok=True)
+        web = WEB_FIGURES / f"{path.stem}.json"
+        web.write_text(json.dumps(figure_spec(fig), separators=(",", ":"), ensure_ascii=False) + "\n")
+
+
+# ---- interactive copies of the figures ------------------------------------------------------------
+
+
+def _num(v):
+    """A float rounded to 6 significant digits (stable output), or None for NaN / infinity."""
+    v = float(v)
+    return float(f"{v:.6g}") if math.isfinite(v) else None
+
+
+def _hex(color) -> str:
+    from matplotlib.colors import to_hex
+    return to_hex(color, keep_alpha=False)
+
+
+def _custom_ticks(axis, lo, hi):
+    """Tick positions and labels when the figure set them explicitly (e.g. category names)."""
+    from matplotlib.ticker import FixedLocator
+    if not isinstance(axis.get_major_locator(), FixedLocator):
+        return None
+    lo, hi = min(lo, hi), max(lo, hi)
+    return [{"value": _num(t), "label": label.get_text()}
+            for t, label in zip(axis.get_ticklocs(), axis.get_ticklabels()) if lo - 1e-9 <= t <= hi + 1e-9]
+
+
+def _panel(ax) -> dict:
+    xlim, ylim = ax.get_xlim(), ax.get_ylim()
+    panel = {
+        "title": ax.get_title("left") or ax.get_title() or ax.get_title("right"),
+        "xlabel": ax.get_xlabel(), "ylabel": ax.get_ylabel(),
+        "x": {"scale": ax.get_xscale(), "lim": [_num(v) for v in xlim]},
+        "y": {"scale": ax.get_yscale(), "lim": [_num(v) for v in ylim]},
+        "series": [], "texts": [],
+    }
+    for key, axis in (("x", ax.xaxis), ("y", ax.yaxis)):
+        if panel[key]["scale"] == "log":
+            panel[key]["base"] = _num(axis.get_transform().base)
+        ticks = _custom_ticks(axis, *(xlim if key == "x" else ylim))
+        if ticks is not None:
+            panel[key]["ticks"] = ticks
+    spec = ax.get_subplotspec()
+    if spec is not None:
+        panel["row"], panel["col"] = spec.rowspan.start, spec.colspan.start
+    for line in ax.get_lines():
+        label = line.get_label()
+        style = {"label": "" if label.startswith("_") else label, "color": _hex(line.get_color()),
+                 "dash": line.get_linestyle() not in ("-", "solid"), "width": _num(line.get_linewidth())}
+        xs, ys = list(line.get_xdata()), list(line.get_ydata())
+        if line.get_transform() == ax.get_yaxis_transform():    # axhline: a reference value
+            panel["series"].append({"kind": "hline", "value": _num(ys[0]), **style})
+        elif line.get_transform() == ax.get_xaxis_transform():  # axvline
+            panel["series"].append({"kind": "vline", "value": _num(xs[0]), **style})
+        elif line.get_linestyle() in ("None", "none", "") and line.get_marker() in ("None", "none", ""):
+            continue
+        else:
+            panel["series"].append({"kind": "line", "marker": line.get_marker() not in ("None", "none", ""),
+                                    "points": [[_num(x), _num(y)] for x, y in zip(xs, ys)], **style})
+    for coll in ax.collections:
+        offsets = coll.get_offsets()
+        if len(offsets) == 0:
+            continue
+        colors = coll.get_facecolor()
+        label = coll.get_label()
+        panel["series"].append({"kind": "scatter", "label": "" if label.startswith("_") else label,
+                                "color": _hex(colors[0]) if len(colors) else "#000000",
+                                "points": [[_num(x), _num(y)] for x, y in offsets]})
+    bars = [p for p in ax.patches if p.get_width() > 0 and p.get_height() > 0]
+    if bars:
+        horizontal = ax.yaxis.get_ticklabels() and isinstance(ax.yaxis.get_major_locator(), __import__(
+            "matplotlib.ticker", fromlist=["FixedLocator"]).FixedLocator)
+        items = []
+        for b in bars:
+            if horizontal:
+                items.append({"at": _num(b.get_y() + b.get_height() / 2), "value": _num(b.get_x() + b.get_width()),
+                              "color": _hex(b.get_facecolor())})
+            else:
+                items.append({"at": _num(b.get_x() + b.get_width() / 2), "value": _num(b.get_y() + b.get_height()),
+                              "color": _hex(b.get_facecolor())})
+        panel["series"].append({"kind": "bars", "orientation": "h" if horizontal else "v", "label": "", "items": items})
+    for t in ax.texts:
+        text = t.get_text()
+        if not text:
+            continue
+        xy = getattr(t, "xy", None) if hasattr(t, "xyann") else t.get_position()
+        coords = "data" if (hasattr(t, "xyann") or t.get_transform() == ax.transData) else "axes"
+        panel["texts"].append({"text": text, "x": _num(xy[0]), "y": _num(xy[1]), "coords": coords})
+    return panel
+
+
+def figure_spec(fig) -> dict:
+    """What a figure shows, as data: panels (subplots) with their axes, series and annotations.
+    The dashboard redraws it interactively, so its numbers are exactly the published figure's."""
+    fig.canvas.draw()  # resolves tick labels
+    axes = [ax for ax in fig.axes if ax.get_visible() and (ax.get_lines() or ax.collections or ax.patches)]
+    spec = fig.axes[0].get_subplotspec() if fig.axes else None
+    grid = spec.get_gridspec().get_geometry() if spec is not None else (1, 1)
+    suptitle = fig._suptitle.get_text() if getattr(fig, "_suptitle", None) else ""
+    legend = []
+    for leg in list(fig.legends) + [ax.get_legend() for ax in axes if ax.get_legend()]:
+        for t in leg.get_texts():
+            if t.get_text() not in legend:
+                legend.append(t.get_text())
+    return {"title": suptitle, "grid": list(grid), "legend": legend, "panels": [_panel(ax) for ax in axes]}
 
 
 def main() -> None:

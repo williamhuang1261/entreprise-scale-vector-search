@@ -1,0 +1,82 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Results explorer UI check</title>
+<!--
+  Drives the results explorer like a user and reports what happened: every phase page renders its
+  figures; hovering a point shows a tooltip; a legend click hides a series; "Show data" opens a
+  table. Serve dashboard/ (python3 -m http.server from it) and open /tools/ui_check.html.
+  The report is shown on the page and POSTed to /result when a test server accepts it.
+-->
+<pre id="out">running…</pre>
+<iframe id="site" src="../index.html#/" style="width: 1200px; height: 900px; border: 0"></iframe>
+<script type="module">
+  const frame = document.getElementById("site");
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const report = { pages: {}, checks: {} };
+
+  async function waitFor(fn, timeout = 8000) {
+    const start = performance.now();
+    while (performance.now() - start < timeout) {
+      const v = fn();
+      if (v) return v;
+      await sleep(50);
+    }
+    return null;
+  }
+
+  async function visit(hash) {
+    frame.contentWindow.location.hash = hash;
+    const doc = frame.contentDocument;
+    await waitFor(() => doc.querySelector("h1")?.textContent.startsWith(hash === "#/" ? "Vector" : "Phase"));
+    await waitFor(() => !doc.querySelector(".figure .muted") || doc.querySelectorAll(".figure .muted").length === 0);
+    await sleep(200);
+    return doc;
+  }
+
+  await new Promise((r) => frame.addEventListener("load", r, { once: true }));
+  for (let n = 0; n <= 8; n++) {
+    const doc = await visit(`#/phase/${n}`);
+    report.pages[n] = {
+      figures: doc.querySelectorAll(".figure").length,
+      panels: doc.querySelectorAll("svg.chart").length,
+      errors: doc.querySelectorAll(".error").length,
+    };
+  }
+
+  // Phase 8: hover the first marker of the first multi-series line figure.
+  const doc = await visit("#/phase/8");
+  const svg = doc.querySelectorAll("svg.chart")[1];
+  const circle = svg.querySelector("circle[fill^='var(--series']");
+  const box = circle.getBoundingClientRect();
+  const hit = svg.querySelector("rect[fill='transparent']");
+  hit.dispatchEvent(new frame.contentWindow.PointerEvent("pointermove", { clientX: box.x + box.width / 2, clientY: box.y + box.height / 2, bubbles: true }));
+  await sleep(50);
+  const tip = doc.querySelector(".tooltip");
+  report.checks.tooltip = tip && tip.style.display !== "none" ? tip.textContent : null;
+
+  // Legend: hiding a series removes its line from every panel of the figure.
+  const figure = svg.closest(".figure");
+  const pathsBefore = figure.querySelectorAll("path").length;
+  const button = figure.querySelector(".legend button");
+  button.click();
+  await sleep(50);
+  report.checks.legend = {
+    pressed: button.getAttribute("aria-pressed"),
+    pathsBefore,
+    pathsAfter: figure.querySelectorAll("path").length,
+  };
+  button.click();
+
+  // Data table.
+  const show = [...figure.querySelectorAll(".figure-head button")].find((b) => b.textContent === "Show data");
+  show.click();
+  await sleep(50);
+  report.checks.table = { rows: figure.querySelectorAll(".data-table tbody tr").length, label: show.textContent };
+
+  const ok = Object.values(report.pages).every((p) => p.figures > 0 && p.errors === 0) && report.checks.tooltip &&
+    report.checks.legend.pressed === "false" && report.checks.legend.pathsAfter < report.checks.legend.pathsBefore &&
+    report.checks.table.rows > 0;
+  report.ok = Boolean(ok);
+  document.getElementById("out").textContent = JSON.stringify(report, null, 2);
+  await fetch("/result", { method: "POST", body: JSON.stringify(report) }).catch(() => {});
+</script>

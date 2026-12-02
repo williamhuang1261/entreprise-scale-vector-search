@@ -17,15 +17,20 @@ Only datasets whose license allows redistribution are exported: SIFT (copyright 
 authors) and GloVe (Public Domain Dedication and License). DBpedia's vectors are not: their source
 states no license. Its measured results still appear in the results bundle.
 
-Results (the results explorer): every published phase CSV, as JSON with numeric columns
-converted, in dashboard/data/results.json. Output is deterministic: running twice writes the same
-bytes.
+Results (the results explorer), in dashboard/data/results.json:
+  - phases: each write-up's title, opening paragraph and figures in order (caption, section,
+    link), read from docs/phaseN.md. The figures themselves are drawn by the phase figure scripts:
+    plot.save() writes an interactive copy of every published figure to dashboard/data/figures/.
+  - tables: every published phase CSV, numeric columns converted.
+
+Output is deterministic: running twice writes the same bytes.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sys
 
 import numpy as np
@@ -34,6 +39,7 @@ sys.path.insert(0, str(__import__("pathlib").Path(__file__).parent))
 from plot import FULL_RESULTS, ROOT, capped_results, read_csv  # noqa: E402
 
 OUT = ROOT / "dashboard" / "data"
+REPO_URL = "https://github.com/williamhuang1261/entreprise-scale-vector-search"
 N, NQ, GT_K = 10_000, 500, 100
 
 DATASETS = [
@@ -55,19 +61,7 @@ DATASETS = [
     },
 ]
 
-# Phase write-ups and the size their results were measured at. Phases 0-3 ran at full size;
-# later phases at the default cap of 10,000 base vectors (Phase 4's 100M result is full size).
-PHASES = [
-    (0, "Foundations", "docs/phase0.md"),
-    (1, "Fast exact search", "docs/phase1.md"),
-    (2, "Classic approximate search", "docs/phase2.md"),
-    (3, "Graph indexes", "docs/phase3.md"),
-    (4, "Compression", "docs/phase4.md"),
-    (5, "Beyond RAM", "docs/phase5.md"),
-    (6, "Real-world features", "docs/phase6.md"),
-    (7, "Distributed search", "docs/phase7.md"),
-    (8, "Adaptive search effort", "docs/phase8.md"),
-]
+PHASE_COUNT = 9  # docs/phase0.md ... docs/phase8.md
 # Superseded or very large files that no figure in the write-ups shows as-is.
 SKIP = {"phase0-stability-before-qos-fix", "phase4-codes-fullsize-partial", "phase3-perquery"}
 
@@ -158,6 +152,48 @@ def number(v: str):
     return int(f) if f.is_integer() and "." not in v and "e" not in v.lower() else f
 
 
+def plain(markdown: str) -> str:
+    """Markdown inline formatting removed: **bold**, `code`, [text](link)."""
+    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", markdown)
+    return re.sub(r"\*\*|`", "", text).strip()
+
+
+def anchor(heading: str) -> str:
+    """GitHub's anchor for a heading."""
+    slug = re.sub(r"[^\w\- ]", "", heading.strip().lower())
+    return slug.replace(" ", "-")
+
+
+def read_phase(n: int) -> dict:
+    """A write-up's title, opening paragraph and figures (in order, with their section)."""
+    doc = f"docs/phase{n}.md"
+    lines = (ROOT / doc).read_text().splitlines()
+    title = re.sub(r"^#\s*Phase \d+:\s*", "", lines[0]).strip()
+    paragraph = []
+    for line in lines[1:]:
+        if not line.strip():
+            if paragraph:
+                break
+            continue
+        paragraph.append(line.strip())
+    figures, section = [], ""
+    for line in lines:
+        if line.startswith("## "):
+            section = line[3:].strip()
+        m = re.match(r"!\[([^\]]*)\]\(figures/([\w.-]+)\.png\)", line.strip())
+        if m:
+            caption, name = m.groups()
+            if not (OUT / "figures" / f"{name}.json").exists():
+                raise SystemExit(f"{doc}: no interactive copy of {name} (rerun its phase figure script)")
+            figures.append({"name": name, "caption": caption, "section": section,
+                            "link": f"{REPO_URL}/blob/main/{doc}" + (f"#{anchor(section)}" if section else "")})
+    summary = plain(" ".join(paragraph))
+    if summary.endswith(":"):  # the paragraph introduces a list: end before that sentence
+        summary = summary[: summary.rstrip(":").rfind(". ") + 1] or summary
+    return {"phase": n, "title": title, "summary": summary,
+            "doc": f"{REPO_URL}/blob/main/{doc}", "figures": figures}
+
+
 def export_results() -> None:
     capped = capped_results()
     tables = []
@@ -176,14 +212,13 @@ def export_results() -> None:
                 "columns": columns,
                 "rows": [[number(r[c]) for c in columns] for r in rows],
             })
-    bundle = {
-        "phases": [{"phase": p, "title": t, "doc": d} for p, t, d in PHASES],
-        "tables": tables,
-    }
+    bundle = {"phases": [read_phase(n) for n in range(PHASE_COUNT)], "tables": tables}
     text = json.dumps(bundle, separators=(",", ":"), ensure_ascii=False)
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "results.json").write_text(text)
-    print(f"results: {len(tables)} tables, {sum(len(t['rows']) for t in tables)} rows, {len(text) / 1e6:.2f} MB")
+    figures = sum(len(p["figures"]) for p in bundle["phases"])
+    print(f"results: {figures} figures, {len(tables)} tables, {sum(len(t['rows']) for t in tables)} rows, "
+          f"{len(text) / 1e6:.2f} MB")
 
 
 def main() -> None:
