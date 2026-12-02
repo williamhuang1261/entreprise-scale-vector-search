@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vector search results</title>
+  <meta name="description" content="Interactive results of a from-scratch study of vector search at scale: exact search, approximate indexes, compression, SSD, production features, distributed search.">
+  <link rel="stylesheet" href="css/site.css">
+  <script>
+    // Apply a saved theme before the first paint (no flash of the wrong theme).
+    try {
+      const t = localStorage.getItem("theme");
+      if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+    } catch (e) {}
+  </script>
+</head>
+<body>
+  <header class="site">
+    <div class="wrap">
+      <a class="brand" href="#/">Vector search at an enterprise scale</a>
+      <nav>
+        <a href="#/" data-nav="results">Results</a>
+        <a href="https://github.com/williamhuang1261/entreprise-scale-vector-search" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+      <button class="theme-toggle" type="button" id="theme">Theme: system</button>
+    </div>
+  </header>
+  <main class="wrap" id="view" tabindex="-1">
+    <p class="muted">Loading…</p>
+  </main>
+  <footer class="site">
+    <div class="wrap">
+      Every number on this site was measured on an Apple M4 (4 performance + 6 efficiency cores, 16 GB) and is
+      checked against exact nearest neighbors. Code, methods and full write-ups are on
+      <a href="https://github.com/williamhuang1261/entreprise-scale-vector-search" target="_blank" rel="noopener">GitHub</a>.
+    </div>
+  </footer>
+  <noscript>This site needs JavaScript to draw its charts. The write-ups on GitHub have the same results as images.</noscript>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

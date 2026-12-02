@@ -108,6 +108,7 @@ done; done
 ./build/vsearch bench --dataset=sift --index=flat --max-queries=1000 --repeats=40 \
     --latency-queries=0 --csv=results/phase0-sustained.csv
 .venv/bin/python scripts/plot.py runs results/phase0-stability.csv --label qos,threads --log \
-    --out docs/figures/phase0-stability.png
-.venv/bin/python scripts/plot.py trend results/phase0-sustained.csv --out docs/figures/phase0-sustained.png
+    --title "SIFT 100K flat search: spread over 10 runs" --out docs/figures/phase0-stability.png
+.venv/bin/python scripts/plot.py trend results/phase0-sustained.csv \
+    --title "SIFT1M flat search: 40 back-to-back runs, 10 threads" --out docs/figures/phase0-sustained.png
 ```
