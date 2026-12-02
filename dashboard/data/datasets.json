@@ -1,0 +1,98 @@
+{
+  "cap": {
+    "vectors": 10000,
+    "queries": 500
+  },
+  "datasets": [
+    {
+      "name": "sift",
+      "title": "SIFT",
+      "description": "SIFT image descriptors (128-d), the classic nearest-neighbor benchmark",
+      "source": "TEXMEX ANN_SIFT1M, http://corpus-texmex.irisa.fr/",
+      "license": "Copyright waived by the authors (L. Amsaleg, H. Jégou)",
+      "citation": "H. Jégou, M. Douze, C. Schmid. Product quantization for nearest neighbor search. IEEE TPAMI, 2011.",
+      "metric": "l2",
+      "dim": 128,
+      "vectors": 10000,
+      "queries": 500,
+      "groundtruth_k": 100,
+      "files": {
+        "base": {
+          "path": "sift/base.bin",
+          "dtype": "uint8",
+          "shape": [
+            10000,
+            128
+          ],
+          "bytes": 1280000,
+          "sha256": "b65450ed61fff41ca4d701d53ea3461d20a2b4ff4351962ea38385dec2f93235"
+        },
+        "queries": {
+          "path": "sift/queries.bin",
+          "dtype": "uint8",
+          "shape": [
+            500,
+            128
+          ],
+          "bytes": 64000,
+          "sha256": "ad478f0bb698eb6082042917fca07316b7af1b392922650975269b52f8a4dec3"
+        },
+        "groundtruth": {
+          "path": "sift/groundtruth.bin",
+          "dtype": "int32",
+          "shape": [
+            500,
+            100
+          ],
+          "bytes": 200000,
+          "sha256": "1cd3da8900e1e9eaa4b6dee579de1a4b0fc26ba22b4430f18c3453c0a5c39232"
+        }
+      }
+    },
+    {
+      "name": "glove-100",
+      "title": "GloVe",
+      "description": "GloVe Twitter word vectors (100-d, cosine), a hard case with a skewed distribution",
+      "source": "Stanford GloVe via ann-benchmarks (glove-100-angular)",
+      "license": "Public Domain Dedication and License (PDDL) v1.0",
+      "citation": "J. Pennington, R. Socher, C. D. Manning. GloVe: Global Vectors for Word Representation. EMNLP, 2014.",
+      "metric": "cosine",
+      "dim": 100,
+      "vectors": 10000,
+      "queries": 500,
+      "groundtruth_k": 100,
+      "files": {
+        "base": {
+          "path": "glove-100/base.bin",
+          "dtype": "float32",
+          "shape": [
+            10000,
+            100
+          ],
+          "bytes": 4000000,
+          "sha256": "56320b152afa016aa33e176738b8bcb3fdf128c1b2db5bf50a68ca59d8b26820"
+        },
+        "queries": {
+          "path": "glove-100/queries.bin",
+          "dtype": "float32",
+          "shape": [
+            500,
+            100
+          ],
+          "bytes": 200000,
+          "sha256": "92ab48a969b4b61ab0d0749c00206cb121e1857a99f62a5788d55deee5110fa8"
+        },
+        "groundtruth": {
+          "path": "glove-100/groundtruth.bin",
+          "dtype": "int32",
+          "shape": [
+            500,
+            100
+          ],
+          "bytes": 200000,
+          "sha256": "f6b1d465a9fcb77b9ad7eff9f607766f02b40754970217274bf5119641c9f478"
+        }
+      }
+    }
+  ]
+}
