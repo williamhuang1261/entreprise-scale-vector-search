@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <thread>
 
+#include "format.hpp"
 #include "vs/cluster.hpp"
 #include "vs/experiments.hpp"
 #include "vs/kmeans.hpp"
@@ -16,13 +17,9 @@
 namespace vs {
 namespace {
 
-using namespace cluster;
+using detail::fixed;
 
-std::string f(double v, int precision = 4) {
-    char buf[64];
-    std::snprintf(buf, sizeof(buf), "%.*f", precision, v);
-    return buf;
-}
+using namespace cluster;
 
 struct Partition {
     std::vector<Matrix<float>> vectors;
@@ -69,14 +66,6 @@ Partition partition(const Dataset& ds, std::size_t shards, const std::string& st
     return p;
 }
 
-double query_recall(const QueryResult& r, const Matrix<std::int32_t>& gt, std::size_t q, std::size_t k) {
-    std::size_t hit = 0;
-    for (std::size_t i = 0; i < k; ++i)
-        for (std::size_t j = 0; j < k; ++j)
-            if (r.labels[i] >= 0 && r.labels[i] == gt.row(q)[j]) ++hit;
-    return static_cast<double>(hit) / static_cast<double>(k);
-}
-
 LocalClusterSpec spec_for(const Dataset& ds, const ClusterOptions& o, const std::string& index_type, std::size_t replicas) {
     LocalClusterSpec spec;
     spec.exe = o.exe;
@@ -118,7 +107,7 @@ SequentialRun run_sequential(Coordinator& coord, const Dataset& ds, std::size_t 
         Timer t;
         const auto r = coord.search(ds.queries.row(q), ds.queries.dim(), k);
         out.latency.push_back(t.seconds());
-        out.recall += query_recall(r, ds.groundtruth, q, k);
+        out.recall += query_recall(r.labels.data(), r.labels.size(), ds.groundtruth.row(q), k);
         out.shards += static_cast<double>(r.shards);
         out.dist += static_cast<double>(r.distance_computations);
         out.server_ms += r.server_seconds * 1e3;
@@ -160,10 +149,10 @@ std::vector<ExperimentRow> sharding(const Dataset& ds, const ClusterOptions& o) 
                 const auto lat = latency_stats(r.latency);
                 rows.push_back({{"dataset", ds.name}, {"index", o.index_type}, {"search", o.search_spec},
                                 {"shards", std::to_string(shards)}, {"sharding", strategy}, {"probe", std::to_string(probe)},
-                                {"recall@10", f(r.recall)}, {"shards_per_query", f(r.shards, 2)},
-                                {"dist_per_query", f(r.dist, 1)}, {"server_ms_per_query", f(r.server_ms, 4)},
-                                {"lat_p50_ms", f(lat.p50_ms, 4)}, {"lat_p99_ms", f(lat.p99_ms, 4)},
-                                {"size_imbalance", f(imbalance(sizes), 3)}, {"load_imbalance", f(imbalance(r.shard_load), 3)}});
+                                {"recall@10", fixed(r.recall)}, {"shards_per_query", fixed(r.shards, 2)},
+                                {"dist_per_query", fixed(r.dist, 1)}, {"server_ms_per_query", fixed(r.server_ms, 4)},
+                                {"lat_p50_ms", fixed(lat.p50_ms, 4)}, {"lat_p99_ms", fixed(lat.p99_ms, 4)},
+                                {"size_imbalance", fixed(imbalance(sizes), 3)}, {"load_imbalance", fixed(imbalance(r.shard_load), 3)}});
             }
         }
     return rows;
@@ -200,8 +189,8 @@ std::vector<ExperimentRow> shard_k(const Dataset& ds, const ClusterOptions& o) {
             Coordinator coord(cfg);
             const auto r = run_sequential(coord, ds, o.k, shards);
             rows.push_back({{"dataset", ds.name}, {"shards", std::to_string(shards)}, {"sharding", strategy},
-                            {"shard_k", std::to_string(sk)}, {"recall@10", f(r.recall)},
-                            {"predicted_random", f(predicted_recall(o.k, sk, shards))},
+                            {"shard_k", std::to_string(sk)}, {"recall@10", fixed(r.recall)},
+                            {"predicted_random", fixed(predicted_recall(o.k, sk, shards))},
                             {"results_transferred", std::to_string(sk * shards)}});
         }
     }
@@ -236,7 +225,7 @@ LoadRun run_load(const LocalCluster& cluster, const CoordinatorConfig& base_cfg,
                 const auto r = coord.search(ds.queries.row(q), ds.queries.dim(), k);
                 if (!measure) continue;
                 lat[t].push_back(one.seconds());
-                recall[t] += query_recall(r, ds.groundtruth, q, k);
+                recall[t] += query_recall(r.labels.data(), r.labels.size(), ds.groundtruth.row(q), k);
                 server[t] += r.server_seconds;
                 for (const auto sh : r.shard_ids) ++load[t][sh];
             }
@@ -303,12 +292,12 @@ std::vector<ExperimentRow> scaling(const Dataset& ds, const ClusterOptions& o) {
         const double hot = static_cast<double>(cfg.replicas) / (r.hot_share * r.server_ms / 1e3);
         rows.push_back({{"dataset", ds.name}, {"index", o.index_type}, {"search", o.search_spec}, {"layout", cfg.kind},
                         {"shards", std::to_string(cfg.shards)}, {"replicas", std::to_string(cfg.replicas)},
-                        {"servers", std::to_string(servers)}, {"clients", std::to_string(clients)}, {"qps", f(r.qps, 0)},
-                        {"lat_p50_ms", f(r.lat.p50_ms, 4)}, {"lat_p99_ms", f(r.lat.p99_ms, 4)}, {"recall@10", f(r.recall)},
-                        {"search_ms_per_query", f(r.server_ms, 4)}, {"server_cpu_ms_per_query", f(r.server_cpu_ms, 4)},
-                        {"client_cpu_ms_per_query", f(r.client_cpu_ms, 4)}, {"search_bound_qps", f(bound, 0)},
-                        {"machine_bound_qps", f(machine, 0)}, {"hot_shard_share", f(r.hot_share, 3)},
-                        {"hot_shard_bound_qps", f(hot, 0)}});
+                        {"servers", std::to_string(servers)}, {"clients", std::to_string(clients)}, {"qps", fixed(r.qps, 0)},
+                        {"lat_p50_ms", fixed(r.lat.p50_ms, 4)}, {"lat_p99_ms", fixed(r.lat.p99_ms, 4)}, {"recall@10", fixed(r.recall)},
+                        {"search_ms_per_query", fixed(r.server_ms, 4)}, {"server_cpu_ms_per_query", fixed(r.server_cpu_ms, 4)},
+                        {"client_cpu_ms_per_query", fixed(r.client_cpu_ms, 4)}, {"search_bound_qps", fixed(bound, 0)},
+                        {"machine_bound_qps", fixed(machine, 0)}, {"hot_shard_share", fixed(r.hot_share, 3)},
+                        {"hot_shard_bound_qps", fixed(hot, 0)}});
     }
     return rows;
 }
@@ -340,11 +329,11 @@ std::vector<ExperimentRow> tail(const Dataset& ds, const ClusterOptions& o) {
             std::sort(sorted.begin(), sorted.end());
             const auto lat = latency_stats(r.latency);
             rows.push_back({{"dataset", ds.name}, {"shards", std::to_string(shards)}, {"replicas", "2"},
-                            {"stragglers", cs.faults ? f(o.straggler_prob * 100, 1) + "% x " + f(o.straggler_ms, 0) + " ms" : "none"},
-                            {"hedge_after_ms", cs.hedge_ms > 0 ? f(cs.hedge_ms, 1) : "off"}, {"queries", std::to_string(r.latency.size())},
-                            {"lat_p50_ms", f(lat.p50_ms, 3)}, {"lat_p95_ms", f(lat.p95_ms, 3)}, {"lat_p99_ms", f(lat.p99_ms, 3)},
-                            {"lat_p999_ms", f(quantile(sorted, 0.999) * 1e3, 3)}, {"lat_max_ms", f(lat.max_ms, 3)},
-                            {"extra_requests_pct", f(r.hedges / r.shards * 100, 2)}, {"recall@10", f(r.recall)}});
+                            {"stragglers", cs.faults ? fixed(o.straggler_prob * 100, 1) + "% x " + fixed(o.straggler_ms, 0) + " ms" : "none"},
+                            {"hedge_after_ms", cs.hedge_ms > 0 ? fixed(cs.hedge_ms, 1) : "off"}, {"queries", std::to_string(r.latency.size())},
+                            {"lat_p50_ms", fixed(lat.p50_ms, 3)}, {"lat_p95_ms", fixed(lat.p95_ms, 3)}, {"lat_p99_ms", fixed(lat.p99_ms, 3)},
+                            {"lat_p999_ms", fixed(quantile(sorted, 0.999) * 1e3, 3)}, {"lat_max_ms", fixed(lat.max_ms, 3)},
+                            {"extra_requests_pct", fixed(r.hedges / r.shards * 100, 2)}, {"recall@10", fixed(r.recall)}});
         }
     }
     return rows;
@@ -363,10 +352,10 @@ std::vector<ExperimentRow> failover(const Dataset& ds, const ClusterOptions& o) 
             const auto r = run_sequential(coord, ds, o.k, shards, 1, 0, half);
             const auto lat = latency_stats(r.latency);
             rows.push_back({{"dataset", ds.name}, {"shards", std::to_string(shards)}, {"replicas", std::to_string(replicas)},
-                            {"phase", phase}, {"queries", std::to_string(half)}, {"recall@10", f(r.recall)},
-                            {"partial_results_pct", f(r.partial * 100, 1)}, {"retries", f(r.retries * static_cast<double>(half), 0)},
-                            {"live_servers", std::to_string(coord.live_replicas())}, {"lat_p50_ms", f(lat.p50_ms, 4)},
-                            {"lat_p99_ms", f(lat.p99_ms, 4)}, {"lat_max_ms", f(lat.max_ms, 4)}});
+                            {"phase", phase}, {"queries", std::to_string(half)}, {"recall@10", fixed(r.recall)},
+                            {"partial_results_pct", fixed(r.partial * 100, 1)}, {"retries", fixed(r.retries * static_cast<double>(half), 0)},
+                            {"live_servers", std::to_string(coord.live_replicas())}, {"lat_p50_ms", fixed(lat.p50_ms, 4)},
+                            {"lat_p99_ms", fixed(lat.p99_ms, 4)}, {"lat_max_ms", fixed(lat.max_ms, 4)}});
         }
     }
     return rows;

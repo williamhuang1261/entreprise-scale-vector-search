@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -47,6 +48,9 @@ struct DatasetManifest {
     std::string description;
     std::string base_url;               ///< base is streamed from this http(s) URL instead of a file
     std::size_t base_rows = 0;          ///< use only the first base_rows vectors of the base (0 = all)
+    /// Every key=value of the file, including keys only some commands use (e.g. the text files
+    /// of a retrieval dataset: docs=, text_queries=, qrels=).
+    std::map<std::string, std::string> entries;
 };
 
 DatasetManifest read_manifest(const std::filesystem::path& dataset_dir);

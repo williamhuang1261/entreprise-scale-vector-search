@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import os
 import pathlib
 from collections import OrderedDict
 
@@ -22,6 +23,26 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+FIGURES = ROOT / "docs" / "figures"
+FULL_RESULTS = ROOT / "results"
+
+
+def capped_results() -> pathlib.Path:
+    """Where capped runs write their CSVs: results/n<base>-q<queries>/, as in scripts/common.sh
+    (VS_MAX_BASE defaults to 10000; VS_MAX_BASE=all means full-size results in results/)."""
+    cap = os.environ.get("VS_MAX_BASE", "10000")
+    return FULL_RESULTS if cap == "all" else FULL_RESULTS / f"n{cap}-q{os.environ.get('VS_MAX_QUERIES', 'all')}"
+
+
+def read_csv(path: pathlib.Path) -> list[dict]:
+    """Rows of a CSV as dicts; empty if the file does not exist (that experiment was not run)."""
+    if not path.exists():
+        return []
+    with open(path, newline="") as f:
+        return list(csv.DictReader(f))
+
 
 # Categorical slots, assigned in this fixed order (never cycled past 8).
 SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#4a3aa7", "#e34948"]
@@ -94,7 +115,7 @@ def runs(args: argparse.Namespace) -> None:
 
     fig, ax = plt.subplots(figsize=(7, 0.55 * len(groups) + 1.4), dpi=150)
     color = SERIES[0]
-    for i, (label, values) in enumerate(groups.items()):
+    for i, values in enumerate(groups.values()):
         mean = sum(values) / len(values)
         spread = (max(values) - min(values)) / mean * 100
         ax.scatter(values, [i] * len(values), s=36, color=color, alpha=0.7, edgecolors=SURFACE, linewidths=1, zorder=3)

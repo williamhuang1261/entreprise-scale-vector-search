@@ -338,9 +338,9 @@ SearchResult IvfPqIndex::search(MatrixView<float> queries, std::size_t k, const 
                 for (std::size_t c = 0; c < pool && cand_l[c] >= 0; ++c) {
                     const std::uint64_t start = static_cast<std::uint64_t>(cand_l[c]) * row_bytes;
                     const std::uint64_t aligned = start / sector * sector;
-                    const std::uint64_t end = std::min<std::uint64_t>(raw_file_.size(), (start + row_bytes + sector - 1) / sector * sector);
+                    const std::uint64_t stop = std::min<std::uint64_t>(raw_file_.size(), (start + row_bytes + sector - 1) / sector * sector);
                     if (used == buffers.size()) buffers.emplace_back(span);
-                    requests.push_back({aligned, static_cast<std::size_t>(end - aligned), buffers[used].data()});
+                    requests.push_back({aligned, static_cast<std::size_t>(stop - aligned), buffers[used].data()});
                     offsets.push_back(start - aligned);
                     ++used;
                 }

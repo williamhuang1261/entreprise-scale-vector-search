@@ -2,11 +2,11 @@
 
 #include <csignal>
 #include <cstdio>
-#include <cstring>
-#include <random>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <iostream>
+#include <random>
 #include <string>
 
 #include "args.hpp"
@@ -235,19 +235,14 @@ int cmd_build(const Args& args) {
 int cmd_membw(const Args& args) {
     const auto bytes = args.get_size("size", 2'000'000'000);
     const auto repeats = args.get_size("repeats", 5);
-    const auto list = args.get("threads", "1,2,4,6,8,10");
+    const auto thread_counts = args.get_sizes("threads", "1,2,4,6,8,10");
     args.finish();
     std::cout << "streaming read bandwidth over " << vs::format_bytes(static_cast<double>(bytes)) << "\n"
               << "threads  best GB/s  mean GB/s\n";
-    std::size_t start = 0;
-    while (start <= list.size()) {
-        const auto comma = list.find(',', start);
-        const auto item = list.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
-        const auto r = vs::measure_read_bandwidth(bytes, std::stoul(item), repeats);
+    for (const auto threads : thread_counts) {
+        const auto r = vs::measure_read_bandwidth(bytes, threads, repeats);
         std::printf("%7zu  %9.1f  %9.1f\n", r.threads, r.best_gbps, r.mean_gbps);
         std::fflush(stdout);
-        if (comma == std::string::npos) break;
-        start = comma + 1;
     }
     return 0;
 }
@@ -268,15 +263,8 @@ int cmd_iobench(const Args& args) {
     const auto size = args.get_size("size", 1'000'000'000);
     const auto block = args.get_size("block", 4096);
     const auto seconds = args.get_double("seconds", 3.0);
-    const auto list = args.get("depths", "1,2,4,8,16,32,64");
+    const auto depths = args.get_sizes("depths", "1,2,4,8,16,32,64");
     args.finish();
-    std::vector<std::size_t> depths;
-    for (std::size_t start = 0; start <= list.size();) {
-        const auto comma = list.find(',', start);
-        depths.push_back(std::stoul(list.substr(start, comma == std::string::npos ? std::string::npos : comma - start)));
-        if (comma == std::string::npos) break;
-        start = comma + 1;
-    }
     const bool created = !fs::exists(path) || fs::file_size(path) < size;
     if (created) {  // random content, so no layer can compress or deduplicate it
         std::vector<std::uint8_t> data(size);
@@ -295,44 +283,39 @@ int cmd_iobench(const Args& args) {
     return 0;
 }
 
-std::vector<double> parse_doubles(const std::string& list) {
-    std::vector<double> out;
-    for (std::size_t start = 0; start <= list.size();) {
-        const auto comma = list.find(',', start);
-        out.push_back(std::stod(list.substr(start, comma == std::string::npos ? std::string::npos : comma - start)));
-        if (comma == std::string::npos) break;
-        start = comma + 1;
-    }
-    return out;
+/// Where an experiment command writes its rows: --csv=FILE (or a default), off with --no-csv.
+/// Read before args.finish(), so a mistyped option fails before the run, not after it.
+struct CsvOutput {
+    bool enabled;
+    fs::path path;
+};
+CsvOutput csv_output(const Args& args, const std::string& default_path) {
+    return {!args.flag("no-csv"), args.get("csv", default_path)};
 }
 
-std::vector<std::string> parse_words(const std::string& list) {
-    std::vector<std::string> out;
-    for (std::size_t start = 0; start <= list.size();) {
-        const auto comma = list.find(',', start);
-        out.push_back(list.substr(start, comma == std::string::npos ? std::string::npos : comma - start));
-        if (comma == std::string::npos) break;
-        start = comma + 1;
-    }
-    return out;
-}
-
-/// Shared tail of the experiment commands: print, then append to a CSV unless --no-csv.
-int report(const std::vector<vs::ExperimentRow>& rows, const Args& args, const std::string& default_csv) {
-    std::cout << "\n" << vs::format_rows(rows);
-    if (!args.flag("no-csv")) {
-        const fs::path csv = args.get("csv", default_csv);
-        vs::append_rows_csv(csv, rows);
-        std::cout << "\nappended " << rows.size() << " row(s) to " << csv.string() << "\n";
+/// Print the rows, then append them to the CSV.
+int report(const std::vector<vs::ExperimentRow>& rows, const CsvOutput& csv, const std::string& title = "") {
+    std::cout << "\n" << (title.empty() ? "" : title + "\n") << vs::format_rows(rows);
+    if (csv.enabled) {
+        vs::append_rows_csv(csv.path, rows);
+        std::cout << "appended " << rows.size() << " row(s) to " << csv.path.string() << "\n";
     }
     return 0;
+}
+
+/// Commands that run several experiments write one CSV each: --csv-prefix=PREFIX gives
+/// PREFIX<experiment>.csv.
+auto experiment_csv(const Args& args, const std::string& default_prefix) {
+    return [enabled = !args.flag("no-csv"), prefix = args.get("csv-prefix", default_prefix)](const std::string& experiment) {
+        return CsvOutput{enabled, prefix + experiment + ".csv"};
+    };
 }
 
 int cmd_filter(const Args& args) {
     const auto name = require(args, "dataset");
     auto options = load_options(args, false);
     vs::FilterOptions o;
-    o.selectivities = parse_doubles(args.get("selectivity", "0.5,0.1,0.01,0.001"));
+    o.selectivities = args.get_doubles("selectivity", "0.5,0.1,0.01,0.001");
     o.mode = args.get("mode", o.mode);
     o.index_type = args.get("index", o.index_type);
     o.build_spec = args.get("build");
@@ -342,10 +325,10 @@ int cmd_filter(const Args& args) {
     o.latency_queries = args.get_size("latency-queries", o.latency_queries);
     o.adaptive_threshold = args.get_double("adaptive-threshold", o.adaptive_threshold);
     const auto dir = data_dir(args);
-    const auto rows = vs::run_filter_experiment(vs::load_dataset(dir, name, options), o);
-    const auto status = report(rows, args, "results/filter.csv");
+    const auto csv = csv_output(args, "results/filter.csv");
     args.finish();
-    return status;
+    const auto rows = vs::run_filter_experiment(vs::load_dataset(dir, name, options), o);
+    return report(rows, csv);
 }
 
 int cmd_churn(const Args& args) {
@@ -363,10 +346,10 @@ int cmd_churn(const Args& args) {
     o.k = args.get_size("k", o.k);
     o.threads = options.threads;
     const auto dir = data_dir(args);
-    const auto rows = vs::run_churn_experiment(vs::load_dataset(dir, name, options), o);
-    const auto status = report(rows, args, "results/churn.csv");
+    const auto csv = csv_output(args, "results/churn.csv");
     args.finish();
-    return status;
+    const auto rows = vs::run_churn_experiment(vs::load_dataset(dir, name, options), o);
+    return report(rows, csv);
 }
 
 int cmd_hybrid(const Args& args) {
@@ -377,34 +360,32 @@ int cmd_hybrid(const Args& args) {
     o.build_spec = args.get("build");
     o.search_spec = args.get("search");
     o.depth = args.get_size("depth", o.depth);
-    o.weights = parse_doubles(args.get("weights", "0.3,0.5,0.7"));
+    o.weights = args.get_doubles("weights", "0.3,0.5,0.7");
     o.threads = options.threads;
     const auto dir = data_dir(args);
+    const auto csv = csv_output(args, "results/hybrid.csv");
+    args.finish();
     auto ds = vs::load_dataset(dir, name, options);
     const auto rows = vs::run_hybrid_experiment(dir, name, ds, o);
-    const auto status = report(rows, args, "results/hybrid.csv");
-    args.finish();
-    return status;
+    return report(rows, csv);
 }
 
 int cmd_walbench(const Args& args) {
     vs::WalBenchOptions o;
     o.records = args.get_size("records", o.records);
     o.dim = args.get_size("dim", o.dim);
-    o.modes = parse_words(args.get("modes", "none,fsync,fullfsync"));
-    std::vector<std::size_t> groups;
-    for (const double g : parse_doubles(args.get("groups", "1,10,100"))) groups.push_back(static_cast<std::size_t>(g));
-    o.groups = groups;
+    o.modes = args.get_list("modes", "none,fsync,fullfsync");
+    o.groups = args.get_sizes("groups", "1,10,100");
     o.path = args.get("file", o.path);
-    const auto rows = vs::run_wal_benchmark(o);
-    const auto status = report(rows, args, "results/walbench.csv");
+    const auto csv = csv_output(args, "results/walbench.csv");
     args.finish();
-    return status;
+    const auto rows = vs::run_wal_benchmark(o);
+    return report(rows, csv);
 }
 
 int cmd_serve(const Args& args) {
-    const auto vectors = vs::load_vectors(require(args, "vectors"));
-    const auto ids = vs::load_neighbors(require(args, "ids"));
+    const auto vectors_path = require(args, "vectors");
+    const auto ids_path = require(args, "ids");
     const auto metric = vs::parse_metric(args.get("metric", "l2"));
     const auto type = args.get("index", "hnsw");
     const auto build = args.get("build");
@@ -412,6 +393,8 @@ int cmd_serve(const Args& args) {
     const auto port = static_cast<std::uint16_t>(args.get_size("port", 0));
     const auto threads = args.get_size("threads", 0);
     args.finish();
+    const auto vectors = vs::load_vectors(vectors_path);
+    const auto ids = vs::load_neighbors(ids_path);
     auto index = vs::make_index(type, {metric, vectors.dim(), threads, vs::Params::parse(build)});
     index->build(vectors);
     std::vector<vs::label_t> global(ids.data(), ids.data() + ids.rows() * ids.dim());
@@ -429,32 +412,24 @@ int cmd_cluster(const Args& args) {
     o.index_type = args.get("index", o.index_type);
     o.build_spec = args.get("build");
     o.search_spec = args.get("search", o.search_spec);
-    o.shard_counts.clear();
-    for (const double s : parse_doubles(args.get("shards", "1,2,4,8"))) o.shard_counts.push_back(static_cast<std::size_t>(s));
+    o.shard_counts = args.get_sizes("shards", "1,2,4,8");
     o.k = args.get_size("k", o.k);
     o.clients = args.get_size("clients", 0);
     o.duration_s = args.get_double("duration", o.duration_s);
     o.straggler_prob = args.get_double("straggler-prob", o.straggler_prob);
     o.straggler_ms = args.get_double("straggler-ms", o.straggler_ms);
     o.exe = vs::cluster::current_executable();
-    o.work_dir = args.get("work-dir", (data_dir(args) / "cluster-tmp").string());
-    const auto experiments = parse_words(args.get("experiment", "sharding,shardk,scaling,tail,failover"));
-    const std::string prefix = args.get("csv-prefix", "results/cluster-");
-    const bool csv = !args.flag("no-csv");
     const auto dir = data_dir(args);
+    o.work_dir = args.get("work-dir", (dir / "cluster-tmp").string());
+    const auto experiments = args.get_list("experiment", "sharding,shardk,scaling,tail,failover");
+    const auto csv = experiment_csv(args, "results/cluster-");
     args.finish();
     const auto ds = vs::load_dataset(dir, name, options);
     for (const auto& experiment : experiments) {
         std::cerr << "[cluster] " << experiment << "\n";
-        const auto rows = vs::run_cluster_experiment(ds, experiment, o);
-        std::cout << "\n" << experiment << "\n" << vs::format_rows(rows);
-        if (csv) {
-            const fs::path path = prefix + experiment + ".csv";
-            vs::append_rows_csv(path, rows);
-            std::cout << "appended " << rows.size() << " row(s) to " << path.string() << "\n";
-        }
+        report(vs::run_cluster_experiment(ds, experiment, o), csv(experiment), experiment);
     }
-    std::filesystem::remove_all(o.work_dir);
+    fs::remove_all(o.work_dir);
     return 0;
 }
 
@@ -467,23 +442,13 @@ int cmd_adaptive(const Args& args) {
     o.ef0 = args.get_size("ef0", o.ef0);
     o.target = args.get_double("target", o.target);
     o.threads = options.threads;
-    const auto experiments = parse_words(args.get("experiment", "effort,difficulty"));
-    const std::string prefix = args.get("csv-prefix", "results/adaptive-");
-    const bool csv = !args.flag("no-csv");
+    const auto experiments = args.get_list("experiment", "effort,difficulty");
+    const auto csv = experiment_csv(args, "results/adaptive-");
     const auto dir = data_dir(args);
     args.finish();
     const auto ds = vs::load_dataset(dir, name, options);
     const auto results = vs::run_adaptive_experiments(ds, experiments, o);
-    for (std::size_t i = 0; i < experiments.size(); ++i) {
-        const auto& experiment = experiments[i];
-        const auto& rows = results[i];
-        std::cout << "\n" << experiment << "\n" << vs::format_rows(rows);
-        if (csv) {
-            const fs::path path = prefix + experiment + ".csv";
-            vs::append_rows_csv(path, rows);
-            std::cout << "appended " << rows.size() << " row(s) to " << path.string() << "\n";
-        }
-    }
+    for (std::size_t i = 0; i < experiments.size(); ++i) report(results[i], csv(experiments[i]), experiments[i]);
     return 0;
 }
 
@@ -491,18 +456,17 @@ int cmd_routing(const Args& args) {
     const auto name = require(args, "dataset");
     auto options = load_options(args, true);
     vs::RoutingOptions o;
-    o.partitions.clear();
-    for (const double p : parse_doubles(args.get("partitions", "8,32"))) o.partitions.push_back(static_cast<std::size_t>(p));
+    o.partitions = args.get_sizes("partitions", "8,32");
     o.k = args.get_size("k", o.k);
     o.hidden = args.get_size("hidden", o.hidden);
     o.epochs = args.get_size("epochs", o.epochs);
     o.threads = options.threads;
     const auto dir = data_dir(args);
+    const auto csv = csv_output(args, "results/routing.csv");
+    args.finish();
     const auto ds = vs::load_dataset(dir, name, options);
     const auto rows = vs::run_routing_experiment(ds, o);
-    const auto status = report(rows, args, "results/routing.csv");
-    args.finish();
-    return status;
+    return report(rows, csv);
 }
 
 int cmd_bench(const Args& args, bool quick) {

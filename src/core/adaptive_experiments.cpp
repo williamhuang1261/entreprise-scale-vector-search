@@ -5,6 +5,7 @@
 #include <numeric>
 #include <stdexcept>
 
+#include "format.hpp"
 #include "vs/adaptive.hpp"
 #include "vs/experiments.hpp"
 #include "vs/hnsw_index.hpp"
@@ -14,23 +15,7 @@
 namespace vs {
 namespace {
 
-std::string f(double v, int precision = 4) {
-    char buf[64];
-    std::snprintf(buf, sizeof(buf), "%.*f", precision, v);
-    return buf;
-}
-
-/// Recall of one query's labels against the first k ground-truth neighbors.
-double recall_of(const label_t* labels, std::size_t n, const std::int32_t* gt, std::size_t k) {
-    std::size_t hit = 0;
-    for (std::size_t i = 0; i < n; ++i)
-        for (std::size_t j = 0; j < k; ++j)
-            if (labels[i] >= 0 && labels[i] == gt[j]) {
-                ++hit;
-                break;
-            }
-    return static_cast<double>(hit) / static_cast<double>(k);
-}
+using detail::fixed;
 
 struct Split {
     Matrix<float> queries;
@@ -53,7 +38,7 @@ std::vector<std::size_t> needed_steps(const AdaptiveResult& trace, const Split& 
     for (std::size_t q = 0; q < trace.trace_labels.size(); ++q) {
         const auto& steps = trace.trace_labels[q];
         std::vector<double> recall;
-        for (const auto& labels : steps) recall.push_back(recall_of(labels.data(), labels.size(), split.gt.row(q), k));
+        for (const auto& labels : steps) recall.push_back(query_recall(labels.data(), labels.size(), split.gt.row(q), k));
         const double goal = std::min(target, *std::max_element(recall.begin(), recall.end()));
         std::size_t step = steps.size() - 1;
         for (std::size_t i = 0; i < steps.size(); ++i)
@@ -87,10 +72,10 @@ ExperimentRow row(const Dataset& ds, const std::string& method, const std::strin
     std::size_t perfect = 0;
     for (const double r : o.recall) perfect += r >= 1.0 - 1e-9;
     return {{"dataset", ds.name}, {"method", method}, {"setting", setting}, {"train_queries", std::to_string(nq_train)},
-            {"test_queries", std::to_string(o.recall.size())}, {"recall@10", f(mean)}, {"worst10pct_recall", f(worst)},
-            {"queries_all_found", f(static_cast<double>(perfect) / static_cast<double>(o.recall.size()), 4)},
-            {"dist_per_query", f(mean_cost, 1)}, {"dist_p99", f(quantile(cost, 0.99), 0)},
-            {"lat_p50_ms", o.p50_ms > 0 ? f(o.p50_ms, 4) : ""}};
+            {"test_queries", std::to_string(o.recall.size())}, {"recall@10", fixed(mean)}, {"worst10pct_recall", fixed(worst)},
+            {"queries_all_found", fixed(static_cast<double>(perfect) / static_cast<double>(o.recall.size()), 4)},
+            {"dist_per_query", fixed(mean_cost, 1)}, {"dist_p99", fixed(quantile(cost, 0.99), 0)},
+            {"lat_p50_ms", o.p50_ms > 0 ? fixed(o.p50_ms, 4) : ""}};
 }
 
 /// One query at a time, one thread: median latency of `search(q)`.
@@ -149,7 +134,7 @@ std::vector<ExperimentRow> effort(const Dataset& ds, const AdaptiveExperimentOpt
     auto from_result = [&](const SearchResult& r) {
         Outcome out;
         for (std::size_t q = 0; q < nq; ++q) {
-            out.recall.push_back(recall_of(r.labels_row(q), o.k, s.test.gt.row(q), o.k));
+            out.recall.push_back(query_recall(r.labels_row(q), o.k, s.test.gt.row(q), o.k));
             out.cost.push_back(static_cast<double>(r.query_distances[q]));
         }
         return out;
@@ -184,7 +169,7 @@ std::vector<ExperimentRow> effort(const Dataset& ds, const AdaptiveExperimentOpt
         const auto r = s.index->search_adaptive(s.test.queries, o.k, a, o.threads);
         Outcome out = from_result(r.result);
         out.p50_ms = p50_latency(nq, [&](std::size_t q) { (void)s.index->search_adaptive(s.test.queries.view().slice(q, q + 1), o.k, a, 1); });
-        rows.push_back(row(ds, "learned ef", "margin=" + f(m, 1), out, ntrain));
+        rows.push_back(row(ds, "learned ef", "margin=" + fixed(m, 1), out, ntrain));
     }
     // Progressive: widen step by step while the model, fed the features at the current
     // checkpoint, predicts that more is needed.
@@ -199,7 +184,7 @@ std::vector<ExperimentRow> effort(const Dataset& ds, const AdaptiveExperimentOpt
         const auto r = s.index->search_adaptive(s.test.queries, o.k, a, o.threads);
         Outcome out = from_result(r.result);
         out.p50_ms = p50_latency(nq, [&](std::size_t q) { (void)s.index->search_adaptive(s.test.queries.view().slice(q, q + 1), o.k, a, 1); });
-        rows.push_back(row(ds, "learned stop", "margin=" + f(m, 1), out, ntrain));
+        rows.push_back(row(ds, "learned stop", "margin=" + fixed(m, 1), out, ntrain));
     }
     // Oracle: each query gets the smallest traced ef that reaches the target (a lower bound).
     for (const double target : {0.8, 0.9, 1.0}) {
@@ -207,10 +192,10 @@ std::vector<ExperimentRow> effort(const Dataset& ds, const AdaptiveExperimentOpt
         Outcome out;
         for (std::size_t q = 0; q < nq; ++q) {
             const auto& labels = s.test_trace.trace_labels[q][steps[q]];
-            out.recall.push_back(recall_of(labels.data(), labels.size(), s.test.gt.row(q), o.k));
+            out.recall.push_back(query_recall(labels.data(), labels.size(), s.test.gt.row(q), o.k));
             out.cost.push_back(static_cast<double>(s.test_trace.trace_cost[q][steps[q]]));
         }
-        rows.push_back(row(ds, "oracle ef", "target=" + f(target, 1), out, ntrain));
+        rows.push_back(row(ds, "oracle ef", "target=" + fixed(target, 1), out, ntrain));
     }
     return rows;
 }
@@ -219,7 +204,7 @@ std::vector<ExperimentRow> difficulty(const Dataset& ds, const AdaptiveExperimen
     const std::size_t nq = s.test.queries.rows();
     std::vector<ExperimentRow> rows;
     auto add = [&](const std::string& kind, const std::string& key, double value) {
-        rows.push_back({{"dataset", ds.name}, {"target", f(o.target, 2)}, {"kind", kind}, {"key", key}, {"value", f(value)}});
+        rows.push_back({{"dataset", ds.name}, {"target", fixed(o.target, 2)}, {"kind", kind}, {"key", key}, {"value", fixed(value)}});
     };
     // Cumulative share of queries that need at most each beam width.
     // Queries that never reach the target within the largest beam.
@@ -227,7 +212,7 @@ std::vector<ExperimentRow> difficulty(const Dataset& ds, const AdaptiveExperimen
     std::size_t never = 0;
     for (std::size_t q = 0; q < nq; ++q) {
         const auto& last = s.test_trace.trace_labels[q].back();
-        reached[q] = recall_of(last.data(), last.size(), s.test.gt.row(q), o.k) >= o.target - 1e-9;
+        reached[q] = query_recall(last.data(), last.size(), s.test.gt.row(q), o.k) >= o.target - 1e-9;
         never += !reached[q];
     }
     for (std::size_t i = 0; i < o.grid.size(); ++i) {

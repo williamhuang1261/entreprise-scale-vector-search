@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import csv
 import pathlib
 import re
 import sys
@@ -14,15 +13,14 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-from plot import GRID, SERIES, SURFACE, TEXT, TEXT_2, save, style  # noqa: E402
+from plot import FIGURES, FULL_RESULTS, GRID, SERIES, SURFACE, TEXT, TEXT_2, read_csv, save, style  # noqa: E402
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-RESULTS, FIGURES = ROOT / "results", ROOT / "docs" / "figures"
+RESULTS = FULL_RESULTS  # full-size runs, from before the 10,000-vector cap
 
 
 def rows(name: str) -> list[dict]:
     path = RESULTS / f"phase1-{name}.csv"
-    return list(csv.DictReader(open(path))) if path.exists() else []
+    return read_csv(path)
 
 
 def params(r: dict) -> dict:
@@ -78,7 +76,7 @@ def ladder() -> None:
         return
     fig, ax = plt.subplots(figsize=(7.5, 0.5 * len(steps) + 1.3), dpi=150)
     base = qps(steps[0][1])
-    for i, (label, r) in enumerate(steps):
+    for i, (_, r) in enumerate(steps):
         v = qps(r)
         ax.plot([base * 0.5, v], [i, i], color=GRID, linewidth=2, zorder=1)
         ax.scatter([v], [i], s=60, color=SERIES[0], edgecolors=SURFACE, linewidths=1.5, zorder=3)

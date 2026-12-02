@@ -41,6 +41,14 @@ double recall_at_k(const SearchResult& result, const Matrix<std::int32_t>& groun
     return std::accumulate(per_query.begin(), per_query.end(), 0.0) / static_cast<double>(per_query.size());
 }
 
+double query_recall(const label_t* found, std::size_t n, const std::int32_t* truth, std::size_t k) {
+    if (k == 0) return 0.0;
+    std::size_t hits = 0;
+    for (std::size_t j = 0; j < k; ++j)
+        if (truth[j] >= 0 && std::find(found, found + n, static_cast<label_t>(truth[j])) != found + n) ++hits;
+    return static_cast<double>(hits) / static_cast<double>(k);
+}
+
 double quantile(const std::vector<double>& sorted, double q) {
     if (sorted.empty()) return 0.0;
     const double pos = std::clamp(q, 0.0, 1.0) * static_cast<double>(sorted.size() - 1);

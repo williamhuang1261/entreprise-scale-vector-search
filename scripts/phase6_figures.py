@@ -3,8 +3,6 @@
 
 from __future__ import annotations
 
-import csv
-import os
 import pathlib
 import sys
 
@@ -14,17 +12,14 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-from plot import SERIES, SURFACE, TEXT, TEXT_2, save, style  # noqa: E402
+from plot import FIGURES, SERIES, SURFACE, TEXT, TEXT_2, capped_results, read_csv, save, style  # noqa: E402
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-FIGURES = ROOT / "docs" / "figures"
-_cap = os.environ.get("VS_MAX_BASE", "10000")
-RESULTS = ROOT / "results" if _cap == "all" else ROOT / "results" / f"n{_cap}-q{os.environ.get('VS_MAX_QUERIES', 'all')}"
+RESULTS = capped_results()
 
 
 def rows(name: str) -> list[dict]:
     path = RESULTS / f"phase6-{name}.csv"
-    return list(csv.DictReader(open(path))) if path.exists() else []
+    return read_csv(path)
 
 
 def kw(color, style_=None):

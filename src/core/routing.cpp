@@ -10,6 +10,7 @@
 #include <random>
 #include <stdexcept>
 
+#include "format.hpp"
 #include "search_common.hpp"
 #include "vs/experiments.hpp"
 #include "vs/flat_index.hpp"
@@ -20,11 +21,7 @@
 namespace vs {
 namespace {
 
-std::string f(double v, int precision = 4) {
-    char buf[64];
-    std::snprintf(buf, sizeof(buf), "%.*f", precision, v);
-    return buf;
-}
+using detail::fixed;
 
 /// C (m x n) = op(A) op(B) + beta C, row-major.
 void gemm(bool ta, bool tb, std::size_t m, std::size_t n, std::size_t k, const float* a, const float* b, float* c,
@@ -197,7 +194,7 @@ struct Probe {
     std::vector<std::vector<std::uint32_t>> parts;  ///< per query: probed partitions
 };
 
-std::vector<ExperimentRow> evaluate(const Dataset& ds, std::size_t parts, const std::string& router, const std::string& policy,
+ExperimentRow evaluate(const Dataset& ds, std::size_t parts, const std::string& router, const std::string& policy,
                                     const std::string& setting, const Probe& probe, const std::vector<std::uint32_t>& owner,
                                     std::size_t k, double train_s, const std::string& epochs = "") {
     const std::size_t nq = probe.parts.size();
@@ -223,10 +220,10 @@ std::vector<ExperimentRow> evaluate(const Dataset& ds, std::size_t parts, const 
     std::sort(fan.begin(), fan.end());
     const double mean_load = static_cast<double>(std::accumulate(load.begin(), load.end(), std::size_t{0})) / static_cast<double>(parts);
     const double imbalance = mean_load > 0 ? static_cast<double>(*std::max_element(load.begin(), load.end())) / mean_load : 0;
-    return {{{"dataset", ds.name}, {"partitions", std::to_string(parts)}, {"router", router}, {"policy", policy},
-             {"setting", setting}, {"recall@10", f(recall / static_cast<double>(nq))},
-             {"fanout", f(fanout / static_cast<double>(nq), 3)}, {"fanout_p99", f(quantile(fan, 0.99), 0)},
-             {"load_imbalance", f(imbalance, 3)}, {"train_s", f(train_s, 2)}, {"epochs", epochs}}};
+    return {{"dataset", ds.name}, {"partitions", std::to_string(parts)}, {"router", router}, {"policy", policy},
+             {"setting", setting}, {"recall@10", fixed(recall / static_cast<double>(nq))},
+             {"fanout", fixed(fanout / static_cast<double>(nq), 3)}, {"fanout_p99", fixed(quantile(fan, 0.99), 0)},
+             {"load_imbalance", fixed(imbalance, 3)}, {"train_s", fixed(train_s, 2)}, {"epochs", epochs}};
 }
 
 /// Rank partitions by score (higher first) and probe the top p.
@@ -243,6 +240,134 @@ Probe top_p(const Matrix<float>& score, std::size_t p) {
     return out;
 }
 
+/// Nearest centroid: score = -distance to the partition's centroid.
+Matrix<float> centroid_scores(const Matrix<float>& queries, const Matrix<float>& centroids) {
+    Matrix<float> score = distances_to(queries, centroids);
+    for (std::size_t i = 0; i < score.rows() * score.dim(); ++i) score.data()[i] = -score.data()[i];
+    return score;
+}
+
+/// Routing table: several centroids per partition (k-means inside each), so a partition's shape
+/// is described by more than its mean. Score = -distance to the nearest of them.
+Matrix<float> routing_table_scores(const Matrix<float>& base, const std::vector<std::uint32_t>& owner, std::size_t parts,
+                                   const Matrix<float>& queries, KMeansOptions km) {
+    constexpr std::size_t kPerPartition = 16;
+    const std::size_t n = base.rows(), d = base.dim();
+    Matrix<float> table(parts * kPerPartition, d);
+    std::vector<std::uint32_t> table_owner;
+    std::size_t used = 0;
+    for (std::size_t p = 0; p < parts; ++p) {
+        std::vector<std::uint32_t> members;
+        for (std::size_t i = 0; i < n; ++i)
+            if (owner[i] == p) members.push_back(static_cast<std::uint32_t>(i));
+        if (members.empty()) continue;
+        Matrix<float> part(members.size(), d);
+        for (std::size_t i = 0; i < members.size(); ++i) std::copy_n(base.row(members[i]), d, part.row(i));
+        km.k = std::min(kPerPartition, members.size());
+        const Matrix<float> c = km.k == members.size() ? part : kmeans(part, km).centroids;
+        for (std::size_t j = 0; j < km.k; ++j) {
+            std::copy_n(c.row(j), d, table.row(used++));
+            table_owner.push_back(static_cast<std::uint32_t>(p));
+        }
+    }
+    table.truncate(used);
+    const auto dist = distances_to(queries, table);
+    Matrix<float> score(queries.rows(), parts);
+    for (std::size_t q = 0; q < queries.rows(); ++q) {
+        float* s = score.row(q);
+        std::fill(s, s + parts, -std::numeric_limits<float>::infinity());
+        for (std::size_t j = 0; j < table.rows(); ++j) s[table_owner[j]] = std::max(s[table_owner[j]], -dist.row(q)[j]);
+    }
+    return score;
+}
+
+struct LearnedRouter {
+    Matrix<float> scores;  ///< per query, the predicted share of its neighbors in each partition
+    double train_s = 0;
+    std::size_t epochs = 0;
+};
+
+/// The learned router. Input: the query, standardized. Target: the share of its k nearest
+/// neighbors in each partition. Trained on the base vectors as pseudo-queries (no query log),
+/// with 10% held out to choose when to stop.
+LearnedRouter learned_scores(const Matrix<float>& base, const Matrix<std::int32_t>& neighbors,
+                             const std::vector<std::uint32_t>& owner, std::size_t parts, const Matrix<float>& queries,
+                             const RoutingOptions& o) {
+    const std::size_t n = base.rows(), d = base.dim();
+    Timer timer;
+    std::vector<float> mean(d, 0), scale(d, 0);
+    for (std::size_t i = 0; i < n; ++i)
+        for (std::size_t j = 0; j < d; ++j) mean[j] += base.row(i)[j] / static_cast<float>(n);
+    for (std::size_t i = 0; i < n; ++i)
+        for (std::size_t j = 0; j < d; ++j) scale[j] += (base.row(i)[j] - mean[j]) * (base.row(i)[j] - mean[j]) / static_cast<float>(n);
+    for (auto& s : scale) s = std::sqrt(s) + 1e-6f;
+    auto standardize = [&](const Matrix<float>& m) {
+        Matrix<float> out(m.rows(), d);
+        for (std::size_t i = 0; i < m.rows(); ++i)
+            for (std::size_t j = 0; j < d; ++j) out.row(i)[j] = (m.row(i)[j] - mean[j]) / scale[j];
+        return out;
+    };
+    Matrix<float> target(n, parts);
+    for (std::size_t i = 0; i < n; ++i)
+        for (std::size_t j = 0; j < o.k; ++j) {
+            const auto g = neighbors.row(i)[j];
+            if (g >= 0) target.row(i)[owner[static_cast<std::size_t>(g)]] += 1.0f / static_cast<float>(o.k);
+        }
+    std::vector<std::uint32_t> perm(n);
+    std::iota(perm.begin(), perm.end(), 0u);
+    std::shuffle(perm.begin(), perm.end(), std::mt19937_64(o.seed));
+    const std::size_t nval = std::max<std::size_t>(1, n / 10);
+    const Matrix<float> xs = standardize(base);
+    auto subset = [&](const Matrix<float>& m, std::size_t b, std::size_t e) {
+        Matrix<float> out(e - b, m.dim());
+        for (std::size_t i = b; i < e; ++i) std::copy_n(m.row(perm[i]), m.dim(), out.row(i - b));
+        return out;
+    };
+    Mlp mlp(d, o.hidden, parts, o.seed);
+    LearnedRouter r;
+    r.epochs = mlp.fit(subset(xs, nval, n), subset(target, nval, n), subset(xs, 0, nval), subset(target, 0, nval), o.epochs,
+                       256, 1e-3f, o.seed);
+    r.train_s = timer.seconds();
+    r.scores = mlp.predict(standardize(queries));
+    return r;
+}
+
+/// Distance routers with a variable fan-out: every partition within (1 + tau) of the nearest one
+/// (scores are negated squared distances).
+Probe within_ratio(const Matrix<float>& score, double tau) {
+    Probe out;
+    for (std::size_t q = 0; q < score.rows(); ++q) {
+        const float* s = score.row(q);
+        const double best = std::sqrt(std::max(0.0f, -*std::max_element(s, s + score.dim())));
+        std::vector<std::uint32_t> chosen;
+        for (std::size_t p = 0; p < score.dim(); ++p)
+            if (std::sqrt(std::max(0.0f, -s[p])) <= (1 + tau) * best + 1e-9) chosen.push_back(static_cast<std::uint32_t>(p));
+        out.parts.push_back(std::move(chosen));
+    }
+    return out;
+}
+
+/// Learned router with a variable fan-out: partitions in order of predicted share, until the
+/// predicted share of neighbors covered reaches t.
+Probe until_coverage(const Matrix<float>& share, double t) {
+    Probe out;
+    std::vector<std::uint32_t> idx(share.dim());
+    for (std::size_t q = 0; q < share.rows(); ++q) {
+        const float* s = share.row(q);
+        std::iota(idx.begin(), idx.end(), 0u);
+        std::sort(idx.begin(), idx.end(), [&](std::uint32_t a, std::uint32_t b) { return s[a] > s[b]; });
+        std::vector<std::uint32_t> chosen;
+        double covered = 0;
+        for (const auto p : idx) {
+            chosen.push_back(p);
+            covered += s[p];
+            if (covered >= t) break;
+        }
+        out.parts.push_back(std::move(chosen));
+    }
+    return out;
+}
+
 }  // namespace
 
 std::vector<ExperimentRow> run_routing_experiment(const Dataset& ds, const RoutingOptions& o) {
@@ -253,9 +378,7 @@ std::vector<ExperimentRow> run_routing_experiment(const Dataset& ds, const Routi
         normalize_rows(base);
         normalize_rows(queries);
     }
-    const std::size_t n = base.rows(), d = base.dim(), nq = queries.rows();
-    // Training data for the learned router: every base vector as a pseudo-query, labeled with
-    // where its own neighbors live. No query log is needed.
+    // Training labels for the learned router: where each base vector's own neighbors live.
     const auto neighbors = self_neighbors(base, o.k, o.threads);
     std::vector<ExperimentRow> rows;
     for (const std::size_t parts : o.partitions) {
@@ -268,139 +391,30 @@ std::vector<ExperimentRow> run_routing_experiment(const Dataset& ds, const Routi
         std::vector<std::uint32_t> owner;
         assign_nearest(base, centroids, o.threads, owner);
 
-        // 1. Nearest centroid. Score = -distance.
-        Matrix<float> centroid_score = distances_to(queries, centroids);
-        for (std::size_t i = 0; i < nq * parts; ++i) centroid_score.data()[i] = -centroid_score.data()[i];
-
-        // 2. Routing table: several centroids per partition (k-means inside each), so the
-        //    partition's shape is described by more than its mean. Score = -nearest of them.
-        constexpr std::size_t kSub = 16;
-        Matrix<float> sub(parts * kSub, d);
-        std::vector<std::uint32_t> sub_owner;
-        {
-            std::size_t rows_used = 0;
-            for (std::size_t p = 0; p < parts; ++p) {
-                std::vector<std::uint32_t> members;
-                for (std::size_t i = 0; i < n; ++i)
-                    if (owner[i] == p) members.push_back(static_cast<std::uint32_t>(i));
-                if (members.empty()) continue;
-                Matrix<float> part(members.size(), d);
-                for (std::size_t i = 0; i < members.size(); ++i) std::copy_n(base.row(members[i]), d, part.row(i));
-                const std::size_t m = std::min(kSub, members.size());
-                Matrix<float> c;
-                if (m == members.size()) {
-                    c = part;
-                } else {
-                    KMeansOptions skm = km;
-                    skm.k = m;
-                    c = kmeans(part, skm).centroids;
-                }
-                for (std::size_t j = 0; j < m; ++j) {
-                    std::copy_n(c.row(j), d, sub.row(rows_used++));
-                    sub_owner.push_back(static_cast<std::uint32_t>(p));
-                }
-            }
-            sub.truncate(rows_used);
-        }
-        Matrix<float> table_score(nq, parts);
-        {
-            const auto dist = distances_to(queries, sub);
-            for (std::size_t q = 0; q < nq; ++q) {
-                float* s = table_score.row(q);
-                std::fill(s, s + parts, -std::numeric_limits<float>::infinity());
-                for (std::size_t j = 0; j < sub.rows(); ++j) s[sub_owner[j]] = std::max(s[sub_owner[j]], -dist.row(q)[j]);
-            }
-        }
-
-        // 3. Learned router. Input: the query, standardized. Target: the share of its k nearest
-        //    neighbors in each partition.
-        Timer train_timer;
-        std::vector<float> mean(d, 0), scale(d, 0);
-        for (std::size_t i = 0; i < n; ++i)
-            for (std::size_t j = 0; j < d; ++j) mean[j] += base.row(i)[j] / static_cast<float>(n);
-        for (std::size_t i = 0; i < n; ++i)
-            for (std::size_t j = 0; j < d; ++j) scale[j] += (base.row(i)[j] - mean[j]) * (base.row(i)[j] - mean[j]) / static_cast<float>(n);
-        for (auto& s : scale) s = std::sqrt(s) + 1e-6f;
-        auto standardize = [&](const Matrix<float>& m) {
-            Matrix<float> out(m.rows(), d);
-            for (std::size_t i = 0; i < m.rows(); ++i)
-                for (std::size_t j = 0; j < d; ++j) out.row(i)[j] = (m.row(i)[j] - mean[j]) / scale[j];
-            return out;
+        const Matrix<float> centroid = centroid_scores(queries, centroids);
+        const Matrix<float> table = routing_table_scores(base, owner, parts, queries, km);
+        const LearnedRouter learned = learned_scores(base, neighbors, owner, parts, queries, o);
+        auto add = [&](const std::string& router, const std::string& policy, const std::string& setting, const Probe& probe) {
+            const bool is_learned = router == "learned";
+            rows.push_back(evaluate(ds, parts, router, policy, setting, probe, owner, o.k, is_learned ? learned.train_s : 0,
+                                    is_learned ? std::to_string(learned.epochs) : ""));
         };
-        Matrix<float> target(n, parts);
-        for (std::size_t i = 0; i < n; ++i)
-            for (std::size_t j = 0; j < o.k; ++j) {
-                const auto g = neighbors.row(i)[j];
-                if (g >= 0) target.row(i)[owner[static_cast<std::size_t>(g)]] += 1.0f / static_cast<float>(o.k);
-            }
-        // Hold out 10% of the base vectors to choose when to stop training.
-        std::vector<std::uint32_t> perm(n);
-        std::iota(perm.begin(), perm.end(), 0u);
-        std::shuffle(perm.begin(), perm.end(), std::mt19937_64(o.seed));
-        const std::size_t nval = std::max<std::size_t>(1, n / 10);
-        const Matrix<float> xs = standardize(base);
-        auto subset = [&](const Matrix<float>& m, std::size_t b, std::size_t e) {
-            Matrix<float> out(e - b, m.dim());
-            for (std::size_t i = b; i < e; ++i) std::copy_n(m.row(perm[i]), m.dim(), out.row(i - b));
-            return out;
-        };
-        Mlp mlp(d, o.hidden, parts, o.seed);
-        const std::size_t epoch = mlp.fit(subset(xs, nval, n), subset(target, nval, n), subset(xs, 0, nval), subset(target, 0, nval),
-                                          o.epochs, 256, 1e-3f, o.seed);
-        const double train_s = train_timer.seconds();
-        const Matrix<float> learned_score = mlp.predict(standardize(queries));
+        const std::vector<std::pair<std::string, const Matrix<float>*>> distance_routers{{"centroid", &centroid},
+                                                                                         {"routing table", &table}};
 
-        // Fixed fan-out: the top p partitions of each ranking.
+        // Fixed fan-out: the top p partitions of each ranking (p = 1, 2, 3, 4, 8, 16, ...).
         std::vector<std::size_t> ps;
-        for (std::size_t p = 1; p <= parts; p = p < 4 ? p + 1 : p * 2) ps.push_back(std::min(p, parts));
-        ps.erase(std::unique(ps.begin(), ps.end()), ps.end());
+        for (std::size_t p = 1; p <= parts; p = p < 4 ? p + 1 : p * 2) ps.push_back(p);
+        if (ps.back() != parts) ps.push_back(parts);
         for (const auto p : ps) {
-            for (const auto& [name, score] : {std::pair<std::string, const Matrix<float>*>{"centroid", &centroid_score},
-                                              {"routing table", &table_score}, {"learned", &learned_score}}) {
-                auto r = evaluate(ds, parts, name, "top-p", "p=" + std::to_string(p), top_p(*score, p), owner, o.k,
-                                  name == "learned" ? train_s : 0, name == "learned" ? std::to_string(epoch) : "");
-                rows.insert(rows.end(), r.begin(), r.end());
-            }
+            for (const auto& [name, score] : distance_routers) add(name, "top-p", "p=" + std::to_string(p), top_p(*score, p));
+            add("learned", "top-p", "p=" + std::to_string(p), top_p(learned.scores, p));
         }
-        // Variable fan-out. Distance routers: probe partitions within (1 + tau) of the nearest one.
-        for (const double tau : {0.0, 0.02, 0.05, 0.1, 0.15, 0.2, 0.3, 0.5}) {
-            for (const auto& [name, score] : {std::pair<std::string, const Matrix<float>*>{"centroid", &centroid_score},
-                                              {"routing table", &table_score}}) {
-                Probe probe;
-                for (std::size_t q = 0; q < nq; ++q) {
-                    const float* s = score->row(q);
-                    const double best = std::sqrt(std::max(0.0f, -*std::max_element(s, s + parts)));
-                    std::vector<std::uint32_t> chosen;
-                    for (std::size_t p = 0; p < parts; ++p)
-                        if (std::sqrt(std::max(0.0f, -s[p])) <= (1 + tau) * best + 1e-9) chosen.push_back(static_cast<std::uint32_t>(p));
-                    probe.parts.push_back(std::move(chosen));
-                }
-                auto r = evaluate(ds, parts, name, "distance ratio", "tau=" + f(tau, 2), probe, owner, o.k, 0);
-                rows.insert(rows.end(), r.begin(), r.end());
-            }
-        }
-        // Learned router: probe partitions in order of predicted share until the predicted share of
-        // neighbors covered reaches t. The fan-out adapts to how spread out the neighbors look.
-        for (const double t : {0.5, 0.7, 0.8, 0.9, 0.95, 0.98, 0.99, 0.999}) {
-            Probe probe;
-            std::vector<std::uint32_t> idx(parts);
-            for (std::size_t q = 0; q < nq; ++q) {
-                const float* s = learned_score.row(q);
-                std::iota(idx.begin(), idx.end(), 0u);
-                std::sort(idx.begin(), idx.end(), [&](std::uint32_t a, std::uint32_t b) { return s[a] > s[b]; });
-                std::vector<std::uint32_t> chosen;
-                double covered = 0;
-                for (const auto p : idx) {
-                    chosen.push_back(p);
-                    covered += s[p];
-                    if (covered >= t) break;
-                }
-                probe.parts.push_back(std::move(chosen));
-            }
-            auto r = evaluate(ds, parts, "learned", "predicted coverage", "t=" + f(t, 3), probe, owner, o.k, train_s,
-                              std::to_string(epoch));
-            rows.insert(rows.end(), r.begin(), r.end());
-        }
+        // Variable fan-out.
+        for (const double tau : {0.0, 0.02, 0.05, 0.1, 0.15, 0.2, 0.3, 0.5})
+            for (const auto& [name, score] : distance_routers) add(name, "distance ratio", "tau=" + fixed(tau, 2), within_ratio(*score, tau));
+        for (const double t : {0.5, 0.7, 0.8, 0.9, 0.95, 0.98, 0.99, 0.999})
+            add("learned", "predicted coverage", "t=" + fixed(t, 3), until_coverage(learned.scores, t));
     }
     return rows;
 }

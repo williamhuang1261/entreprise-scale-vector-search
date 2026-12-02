@@ -53,6 +53,7 @@ DatasetManifest read_manifest(const fs::path& dataset_dir) {
     m.queries = required("queries");
     if (kv.contains("groundtruth")) m.groundtruth = kv["groundtruth"];
     if (kv.contains("description")) m.description = kv["description"];
+    m.entries = std::move(kv);
     return m;
 }
 

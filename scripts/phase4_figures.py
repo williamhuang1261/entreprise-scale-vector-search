@@ -3,9 +3,6 @@
 
 from __future__ import annotations
 
-import csv
-import math
-import os
 import pathlib
 import sys
 
@@ -15,21 +12,18 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-from plot import SERIES, SURFACE, TEXT, TEXT_2, save, style  # noqa: E402
+from plot import FIGURES, FULL_RESULTS, SERIES, SURFACE, TEXT, TEXT_2, capped_results, read_csv, save, style  # noqa: E402
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-FIGURES = ROOT / "docs" / "figures"
 # Same convention as scripts/common.sh: runs are capped at VS_MAX_BASE (default 10,000).
-_cap = os.environ.get("VS_MAX_BASE", "10000")
-RESULTS = ROOT / "results" if _cap == "all" else ROOT / "results" / f"n{_cap}-q{os.environ.get('VS_MAX_QUERIES', 'all')}"
-FULL_SIZE = ROOT / "results"  # results produced before the 10,000-vector cap (e.g. BIGANN 100M)
+RESULTS = capped_results()
+FULL_SIZE = FULL_RESULTS  # results produced before the 10,000-vector cap (e.g. BIGANN 100M)
 DATASETS = [("sift", "SIFT (128-d, 512 B/vector)"), ("glove-100", "GloVe-100 (400 B/vector)"),
             ("dbpedia-openai-100k", "DBpedia OpenAI (1536-d, 6 KB/vector)")]
 
 
 def rows(name: str, phase: int = 4, base: pathlib.Path | None = None) -> list[dict]:
     path = (base or RESULTS) / f"phase{phase}-{name}.csv"
-    return list(csv.DictReader(open(path))) if path.exists() else []
+    return read_csv(path)
 
 
 def params(r: dict) -> dict:
@@ -88,7 +82,7 @@ def codes_figure() -> None:
                     ax.plot(*zip(*pts), label=fam, **kw(color))
             ax.set_xscale("log", base=2)
             ax.set_ylim(0, 1.02)
-            ax.set_title(f"{title}" if row == 0 else f"... re-ranking 10 x k candidates", fontsize=9.5)
+            ax.set_title(title if row == 0 else "... re-ranking 10 x k candidates", fontsize=9.5)
             if row == 1:
                 ax.set_xlabel("Code bytes per vector (log)")
         axes[0][0].set_ylabel("Recall@10, codes only")
