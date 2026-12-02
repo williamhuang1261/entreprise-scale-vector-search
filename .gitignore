@@ -78,6 +78,8 @@ cmake-build-*/
 data/
 results/
 *.vsi
+# ...except the small, license-checked export the dashboard serves (scripts/export_web_data.py)
+!dashboard/data/
 
 # Python
 .venv/
