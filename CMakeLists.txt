@@ -14,7 +14,17 @@ endif()
 option(VS_NATIVE "Tune code generation for the host CPU" ON)
 option(VS_BUILD_TESTS "Build unit tests" ON)
 
-find_package(Threads REQUIRED)
+# WebAssembly build (emcmake cmake -S . -B build-wasm): the core library plus the dashboard's
+# search engine, single-threaded, for the browser. No CLI, tests or host-specific tuning.
+if(EMSCRIPTEN)
+    set(VS_NATIVE OFF)
+    set(VS_BUILD_TESTS OFF)
+    # C++ exceptions report bad parameters; WebAssembly exception handling keeps them cheap.
+    add_compile_options(-msimd128 -fwasm-exceptions)
+    add_link_options(-fwasm-exceptions)
+else()
+    find_package(Threads REQUIRED)
+endif()
 
 # Record the commit in every benchmark row so results stay reproducible.
 execute_process(
@@ -62,7 +72,9 @@ add_library(vs_core STATIC
     src/core/vamana_index.cpp
     src/core/wal.cpp)
 target_include_directories(vs_core PUBLIC include)
-target_link_libraries(vs_core PUBLIC Threads::Threads)
+if(NOT EMSCRIPTEN)
+    target_link_libraries(vs_core PUBLIC Threads::Threads)
+endif()
 if(APPLE)
     # BLAS (cblas_sgemm) for the flat index's gemm strategy; runs on the matrix units.
     target_link_libraries(vs_core PUBLIC "-framework Accelerate")
@@ -75,6 +87,19 @@ if(VS_NATIVE)
     else()
         target_compile_options(vs_core PUBLIC -march=native)
     endif()
+endif()
+
+if(EMSCRIPTEN)
+    # dashboard/wasm/vs_engine.{js,wasm}: an ES module exporting createEngine().
+    add_executable(vs_engine src/wasm/engine.cpp)
+    target_link_libraries(vs_engine PRIVATE vs_core)
+    set_target_properties(vs_engine PROPERTIES SUFFIX ".js")
+    target_link_options(vs_engine PRIVATE
+        -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createEngine
+        -sENVIRONMENT=web,worker,node -sALLOW_MEMORY_GROWTH=1
+        "-sEXPORTED_FUNCTIONS=_vs_index_types,_vs_dataset_load,_vs_index_build,_vs_index_info,_vs_search_bench,_vs_search_query,_vs_index_free,_vs_last_error,_malloc,_free"
+        "-sEXPORTED_RUNTIME_METHODS=ccall,cwrap,UTF8ToString,stringToNewUTF8,HEAPF32,HEAP32")
+    return()
 endif()
 
 add_executable(vsearch src/cli/main.cpp src/cli/args.cpp)

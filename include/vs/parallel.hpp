@@ -20,9 +20,14 @@ void apply_qos(unsigned qos);
 
 /// 0 means "use every hardware thread".
 inline std::size_t resolve_threads(std::size_t requested) {
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+    (void)requested;
+    return 1;  // WebAssembly without threads: everything runs on the calling thread
+#else
     if (requested != 0) return requested;
     const unsigned hw = std::thread::hardware_concurrency();
     return hw == 0 ? 1 : hw;
+#endif
 }
 
 /// Split [0, n) into chunks of `grain` indices handed out dynamically (so fast

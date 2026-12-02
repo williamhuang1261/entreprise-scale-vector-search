@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Engine browser check</title>
+<pre id="out">running…</pre>
+<script type="module">
+  const worker = new Worker("worker.js", { type: "module" });
+  worker.onmessage = async (e) => {
+    document.getElementById("out").textContent = JSON.stringify(e.data, null, 2);
+    // Report back to a test server that accepts POST /result, if there is one (headless runs).
+    await fetch("/result", { method: "POST", body: JSON.stringify(e.data) }).catch(() => {});
+  };
+  worker.postMessage("go");
+</script>
