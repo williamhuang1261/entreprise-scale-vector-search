@@ -25,6 +25,10 @@ public:
     std::string get(const std::string& key, const std::string& fallback = "") const;
     std::size_t get_size(const std::string& key, std::size_t fallback) const;
     double get_double(const std::string& key, double fallback) const;
+    /// Comma-separated lists, e.g. --shards=1,2,4,8 (sizes accept the same shorthands as get_size).
+    std::vector<std::string> get_list(const std::string& key, const std::string& fallback) const;
+    std::vector<std::size_t> get_sizes(const std::string& key, const std::string& fallback) const;
+    std::vector<double> get_doubles(const std::string& key, const std::string& fallback) const;
     bool flag(const std::string& key) const;
     const std::vector<std::string>& positional() const { return positional_; }
 

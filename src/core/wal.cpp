@@ -8,19 +8,17 @@
 #include <stdexcept>
 #include <unistd.h>
 
+#include "bytes.hpp"
 #include "vs/index.hpp"
 
 namespace vs {
 namespace {
 
+using detail::put;
+using detail::put_bytes;
+
 constexpr std::uint32_t kMagic = 0x4C415756;  // "VWAL" little-endian
 enum : std::uint32_t { kInsert = 1, kDelete = 2 };
-
-template <typename T>
-void put(std::vector<std::uint8_t>& out, const T& v) {
-    const auto* p = reinterpret_cast<const std::uint8_t*>(&v);
-    out.insert(out.end(), p, p + sizeof(T));
-}
 
 }  // namespace
 
@@ -95,16 +93,14 @@ void WalWriter::append_insert(MatrixView<float> vectors) {
     std::vector<std::uint8_t> payload;
     put(payload, static_cast<std::uint64_t>(vectors.rows));
     put(payload, static_cast<std::uint64_t>(vectors.dim));
-    const auto* p = reinterpret_cast<const std::uint8_t*>(vectors.data);
-    payload.insert(payload.end(), p, p + vectors.rows * vectors.dim * sizeof(float));
+    put_bytes(payload, vectors.data, vectors.rows * vectors.dim * sizeof(float));
     append(kInsert, payload);
 }
 
 void WalWriter::append_delete(const std::vector<label_t>& labels) {
     std::vector<std::uint8_t> payload;
     put(payload, static_cast<std::uint64_t>(labels.size()));
-    const auto* p = reinterpret_cast<const std::uint8_t*>(labels.data());
-    payload.insert(payload.end(), p, p + labels.size() * sizeof(label_t));
+    put_bytes(payload, labels.data(), labels.size() * sizeof(label_t));
     append(kDelete, payload);
 }
 

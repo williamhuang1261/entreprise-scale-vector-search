@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import csv
 import math
 import pathlib
 import sys
@@ -14,10 +13,10 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-from plot import SERIES, SURFACE, TEXT, TEXT_2, save, style  # noqa: E402
+from plot import FIGURES, FULL_RESULTS, SERIES, SURFACE, TEXT, TEXT_2, read_csv, save, style  # noqa: E402
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-RESULTS, FIGURES = ROOT / "results", ROOT / "docs" / "figures"
+RESULTS = FULL_RESULTS  # full-size runs, from before the 10,000-vector cap
+
 DATASETS = [("sift", "SIFT1M (128-d, L2)"), ("glove-100", "GloVe-100 (cosine)"),
             ("dbpedia-openai-100k", "DBpedia OpenAI (1536-d, cosine)")]
 
@@ -27,7 +26,7 @@ def rows(*names: str) -> list[dict]:
     for name in names:
         path = RESULTS / f"phase2-{name}.csv"
         if path.exists():
-            out += list(csv.DictReader(open(path)))
+            out += read_csv(path)
     return out
 
 
@@ -103,7 +102,7 @@ def pareto(metric: str) -> None:
         ax.set_title(title, fontsize=10)
         ax.set_xlabel("Recall@10")
     axes[0].set_ylabel("Queries per second, 10 threads (log)" if metric == "qps" else "Median latency, 1 thread, ms (log)")
-    handles, labels = {}, []
+    handles = {}
     for ax in axes:
         for h, label in zip(*ax.get_legend_handles_labels()):
             handles.setdefault(label, h)

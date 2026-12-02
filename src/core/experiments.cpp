@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <unordered_map>
 
+#include "format.hpp"
 #include "vs/flat_index.hpp"
 #include "vs/index.hpp"
 #include "vs/kmeans.hpp"
@@ -22,18 +23,8 @@ namespace vs {
 namespace fs = std::filesystem;
 namespace {
 
-std::string f(double v, int precision = 4) {
-    char buf[64];
-    std::snprintf(buf, sizeof(buf), "%.*f", precision, v);
-    return buf;
-}
-
-std::string csv_cell(const std::string& s) {
-    if (s.find_first_of(",\"\n") == std::string::npos) return s;
-    std::string out = "\"";
-    for (char c : s) out += c == '"' ? std::string("\"\"") : std::string(1, c);
-    return out + "\"";
-}
+using detail::csv_quote;
+using detail::fixed;
 
 /// Batch throughput (one timed run after a warm-up) and single-thread latency of a search call.
 struct Timing {
@@ -69,16 +60,6 @@ double returned_fraction(const SearchResult& r) {
     return static_cast<double>(n) / static_cast<double>(std::max<std::size_t>(1, r.labels.size()));
 }
 
-std::map<std::string, std::string> read_ini(const fs::path& path) {
-    std::map<std::string, std::string> kv;
-    std::ifstream in(path);
-    for (std::string line; std::getline(in, line);) {
-        const auto eq = line.find('=');
-        if (eq != std::string::npos && line[0] != '#') kv[line.substr(0, eq)] = line.substr(eq + 1);
-    }
-    return kv;
-}
-
 std::vector<std::string> split_tabs(const std::string& line) {
     std::vector<std::string> out;
     std::size_t start = 0;
@@ -105,7 +86,7 @@ void append_rows_csv(const fs::path& path, const std::vector<ExperimentRow>& row
     }
     for (const auto& row : rows) {
         std::string line;
-        for (const auto& [k, v] : row) line += (line.empty() ? "" : ",") + csv_cell(v);
+        for (const auto& [k, v] : row) line += (line.empty() ? "" : ",") + csv_quote(v);
         out << line << "\n";
     }
 }
@@ -188,11 +169,11 @@ std::vector<ExperimentRow> run_filter_experiment(const Dataset& ds, const Filter
         for (std::size_t i = 0; i < nq * o.k; ++i) gt.data()[i] = static_cast<std::int32_t>(gt_result.labels[i]);
 
         auto add_row = [&](const std::string& strategy, const std::string& spec, const Timing& t) {
-            rows.push_back({{"dataset", ds.name}, {"mode", o.mode}, {"index", o.index_type}, {"selectivity", f(sel, 5)},
-                            {"strategy", strategy}, {"search", spec}, {"recall@10", f(recall_at_k(t.result, gt, o.k))},
-                            {"returned", f(returned_fraction(t.result), 3)},
-                            {"dist_per_query", f(static_cast<double>(t.result.distance_computations) / static_cast<double>(nq), 1)},
-                            {"qps", f(t.qps, 1)}, {"lat_p50_ms", f(t.p50_ms, 4)}});
+            rows.push_back({{"dataset", ds.name}, {"mode", o.mode}, {"index", o.index_type}, {"selectivity", fixed(sel, 5)},
+                            {"strategy", strategy}, {"search", spec}, {"recall@10", fixed(recall_at_k(t.result, gt, o.k))},
+                            {"returned", fixed(returned_fraction(t.result), 3)},
+                            {"dist_per_query", fixed(static_cast<double>(t.result.distance_computations) / static_cast<double>(nq), 1)},
+                            {"qps", fixed(t.qps, 1)}, {"lat_p50_ms", fixed(t.p50_ms, 4)}});
         };
         const Timing pre = time_search(run(flat, ""), nq, o.latency_queries);
         add_row("pre-filter (exact)", "", pre);
@@ -290,11 +271,11 @@ std::vector<ExperimentRow> run_churn_experiment(const Dataset& ds, const ChurnOp
                         {"consolidate_every", std::to_string(o.consolidate_every)},
                         {"round", std::to_string(round)}, {"live", std::to_string(index->live_size())},
                         {"deleted_total", std::to_string(index->size() - index->live_size())},
-                        {"churned", f(static_cast<double>(round) * o.churn_fraction, 2)},
-                        {"recall@10", f(recall_at_k(r, gt, o.k))}, {"rebuild_recall@10", f(rebuild_recall)},
-                        {"dist_per_query", f(static_cast<double>(r.distance_computations) / static_cast<double>(nq), 1)},
-                        {"qps", f(qps, 1)}, {"update_s", f(update_s, 4)}, {"consolidate_s", f(consolidate_s, 4)},
-                        {"reachable", st.contains("reachable") ? f(st.at("reachable")) : ""}});
+                        {"churned", fixed(static_cast<double>(round) * o.churn_fraction, 2)},
+                        {"recall@10", fixed(recall_at_k(r, gt, o.k))}, {"rebuild_recall@10", fixed(rebuild_recall)},
+                        {"dist_per_query", fixed(static_cast<double>(r.distance_computations) / static_cast<double>(nq), 1)},
+                        {"qps", fixed(qps, 1)}, {"update_s", fixed(update_s, 4)}, {"consolidate_s", fixed(consolidate_s, 4)},
+                        {"reachable", st.contains("reachable") ? fixed(st.at("reachable")) : ""}});
     }
     return rows;
 }
@@ -303,13 +284,18 @@ std::vector<ExperimentRow> run_churn_experiment(const Dataset& ds, const ChurnOp
 
 std::vector<ExperimentRow> run_hybrid_experiment(const fs::path& data_dir, const std::string& name, Dataset& ds,
                                                  const HybridOptions& o) {
-    const auto ini = read_ini(data_dir / name / "dataset.ini");
-    for (const char* key : {"docs", "text_queries", "qrels"})
-        if (!ini.contains(key)) throw std::invalid_argument("hybrid: dataset '" + name + "' has no " + key + "= (see scripts/prepare_beir.py)");
+    const auto manifest = read_manifest(data_dir / name);
+    auto text_file = [&](const std::string& key) {
+        const auto it = manifest.entries.find(key);
+        if (it == manifest.entries.end())
+            throw std::invalid_argument("hybrid: dataset '" + name + "' has no " + key + "= (see scripts/prepare_beir.py)");
+        return manifest.dir / it->second;
+    };
+    const auto docs_path = text_file("docs"), queries_path = text_file("text_queries"), qrels_path = text_file("qrels");
     const std::size_t n = ds.base.rows(), nq = ds.queries.rows();
     std::vector<std::string> doc_ids, docs;
     {
-        std::ifstream in(data_dir / name / ini.at("docs"));
+        std::ifstream in(docs_path);
         for (std::string line; std::getline(in, line) && doc_ids.size() < n;) {
             const auto cols = split_tabs(line);
             doc_ids.push_back(cols[0]);
@@ -318,7 +304,7 @@ std::vector<ExperimentRow> run_hybrid_experiment(const fs::path& data_dir, const
     }
     std::vector<std::string> query_ids, queries;
     {
-        std::ifstream in(data_dir / name / ini.at("text_queries"));
+        std::ifstream in(queries_path);
         for (std::string line; std::getline(in, line) && query_ids.size() < nq;) {
             const auto cols = split_tabs(line);
             query_ids.push_back(cols[0]);
@@ -331,7 +317,7 @@ std::vector<ExperimentRow> run_hybrid_experiment(const fs::path& data_dir, const
     std::unordered_map<std::string, std::unordered_map<std::uint32_t, int>> judged;
     std::size_t dropped = 0;
     {
-        std::ifstream in(data_dir / name / ini.at("qrels"));
+        std::ifstream in(qrels_path);
         for (std::string line; std::getline(in, line);) {
             const auto cols = split_tabs(line);
             if (cols.size() < 3) continue;
@@ -381,16 +367,16 @@ std::vector<ExperimentRow> run_hybrid_experiment(const fs::path& data_dir, const
         const double fuse_ms = fuse.seconds() * 1e3 / static_cast<double>(nq);
         const double c = static_cast<double>(std::max<std::size_t>(1, counted));
         rows.push_back({{"dataset", name}, {"docs", std::to_string(n)}, {"queries", std::to_string(counted)},
-                        {"method", method}, {"ndcg@10", f(ndcg / c)}, {"recall@100", f(recall / c)}, {"mrr@10", f(mrr / c)},
-                        {"ms_per_query", f(ms + (method == "bm25" || method == "vector" ? 0 : fuse_ms), 3)},
+                        {"method", method}, {"ndcg@10", fixed(ndcg / c)}, {"recall@100", fixed(recall / c)}, {"mrr@10", fixed(mrr / c)},
+                        {"ms_per_query", fixed(ms + (method == "bm25" || method == "vector" ? 0 : fuse_ms), 3)},
                         {"index", o.index_type}, {"judgments_dropped", std::to_string(dropped)},
-                        {"bm25_build_s", f(bm25_build, 3)}, {"vocabulary", std::to_string(bm25.vocabulary())}});
+                        {"bm25_build_s", fixed(bm25_build, 3)}, {"vocabulary", std::to_string(bm25.vocabulary())}});
     };
     evaluate("bm25", bm25_ms, [&](std::size_t q) { return keyword[q]; });
     evaluate("vector", vector_ms, [&](std::size_t q) { return semantic[q]; });
     evaluate("rrf", bm25_ms + vector_ms, [&](std::size_t q) { return rrf_fuse({keyword[q], semantic[q]}, o.depth); });
     for (const double w : o.weights)
-        evaluate("linear w=" + f(w, 1), bm25_ms + vector_ms,
+        evaluate("linear w=" + fixed(w, 1), bm25_ms + vector_ms,
                  [&](std::size_t q) { return linear_fuse(semantic[q], keyword[q], w, o.depth); });
     return rows;
 }
@@ -424,9 +410,9 @@ std::vector<ExperimentRow> run_wal_benchmark(const WalBenchOptions& o) {
             const auto replay = replay_wal(o.path, check);
             const auto st = latency_stats(lat);
             rows.push_back({{"mode", mode_name}, {"group", std::to_string(mode == SyncMode::None ? 0 : group)},
-                            {"records", std::to_string(o.records)}, {"inserts_per_s", f(static_cast<double>(o.records) / secs, 0)},
-                            {"p50_us", f(st.p50_ms * 1e3, 1)}, {"p99_us", f(st.p99_ms * 1e3, 1)},
-                            {"max_us", f(st.max_ms * 1e3, 1)}, {"replayed", std::to_string(replay.inserted)},
+                            {"records", std::to_string(o.records)}, {"inserts_per_s", fixed(static_cast<double>(o.records) / secs, 0)},
+                            {"p50_us", fixed(st.p50_ms * 1e3, 1)}, {"p99_us", fixed(st.p99_ms * 1e3, 1)},
+                            {"max_us", fixed(st.max_ms * 1e3, 1)}, {"replayed", std::to_string(replay.inserted)},
                             {"torn_tail", replay.torn_tail ? "yes" : "no"}});
         }
     }

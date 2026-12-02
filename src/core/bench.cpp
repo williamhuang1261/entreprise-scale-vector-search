@@ -3,36 +3,24 @@
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
 
+#include "format.hpp"
 #include "vs/parallel.hpp"
 #include "vs/stream.hpp"
-#include <future>
 #include "vs/system.hpp"
 
 namespace vs {
 namespace fs = std::filesystem;
 namespace {
 
+using detail::csv_quote;
+using detail::fixed;
+
 constexpr std::size_t kRecallDepths[] = {1, 10, 100};
-
-std::string fmt(double v, int precision = 4) {
-    char buf[64];
-    std::snprintf(buf, sizeof(buf), "%.*f", precision, v);
-    return buf;
-}
-
-std::string csv_quote(const std::string& s) {
-    if (s.find_first_of(",\"\n") == std::string::npos) return s;
-    std::string out = "\"";
-    for (char c : s) {
-        if (c == '"') out += '"';
-        out += c;
-    }
-    return out + "\"";
-}
 
 std::string json_quote(const std::string& s) {
     std::string out = "\"";
@@ -66,7 +54,7 @@ std::vector<std::tuple<std::string, std::string, bool>> fields(const BenchRow& r
         {"threads", std::to_string(r.threads), false},
         {"latency_threads", std::to_string(r.latency_threads), false},
         {"repeats", std::to_string(r.repeats), false},
-        {"build_s", fmt(r.build_seconds), false},
+        {"build_s", fixed(r.build_seconds), false},
         {"index_bytes", std::to_string(r.index_bytes), false},
         {"disk_bytes", std::to_string(r.disk_bytes), false},
         {"rss_bytes", std::to_string(r.rss_bytes), false},
@@ -74,24 +62,24 @@ std::vector<std::tuple<std::string, std::string, bool>> fields(const BenchRow& r
     };
     for (std::size_t depth : kRecallDepths) {
         const auto it = r.recall.find(depth);
-        f.emplace_back("recall@" + std::to_string(depth), it == r.recall.end() ? "" : fmt(it->second, 5), false);
+        f.emplace_back("recall@" + std::to_string(depth), it == r.recall.end() ? "" : fixed(it->second, 5), false);
     }
     std::string runs;
-    for (double q : r.qps_runs) runs += (runs.empty() ? "" : ";") + fmt(q, 2);
+    for (double q : r.qps_runs) runs += (runs.empty() ? "" : ";") + fixed(q, 2);
     f.insert(f.end(), {
-        {"dist_per_query", fmt(r.distances_per_query, 1), false},
-        {"reads_per_query", fmt(r.reads_per_query, 2), false},
-        {"read_kb_per_query", fmt(r.read_kb_per_query, 2), false},
-        {"rounds_per_query", fmt(r.rounds_per_query, 2), false},
+        {"dist_per_query", fixed(r.distances_per_query, 1), false},
+        {"reads_per_query", fixed(r.reads_per_query, 2), false},
+        {"read_kb_per_query", fixed(r.read_kb_per_query, 2), false},
+        {"rounds_per_query", fixed(r.rounds_per_query, 2), false},
         {"index_stats", r.index_stats, true},
-        {"qps_mean", fmt(r.qps_mean, 2), false},
-        {"qps_std", fmt(r.qps_std, 2), false},
+        {"qps_mean", fixed(r.qps_mean, 2), false},
+        {"qps_std", fixed(r.qps_std, 2), false},
         {"qps_runs", runs, true},
-        {"lat_mean_ms", fmt(r.latency.mean_ms), false},
-        {"lat_p50_ms", fmt(r.latency.p50_ms), false},
-        {"lat_p95_ms", fmt(r.latency.p95_ms), false},
-        {"lat_p99_ms", fmt(r.latency.p99_ms), false},
-        {"lat_max_ms", fmt(r.latency.max_ms), false},
+        {"lat_mean_ms", fixed(r.latency.mean_ms), false},
+        {"lat_p50_ms", fixed(r.latency.p50_ms), false},
+        {"lat_p95_ms", fixed(r.latency.p95_ms), false},
+        {"lat_p99_ms", fixed(r.latency.p99_ms), false},
+        {"lat_max_ms", fixed(r.latency.max_ms), false},
     });
     return f;
 }
@@ -119,7 +107,7 @@ std::vector<BenchRow> run_benchmark(Dataset& ds, const BenchOptions& o, bool ver
     if (!o.index_file.empty()) {
         Timer t;
         index = load_index(o.index_file, o.threads);
-        log("loaded " + std::string(index->type()) + " index from " + o.index_file.string() + " in " + fmt(t.seconds(), 2) + " s");
+        log("loaded " + std::string(index->type()) + " index from " + o.index_file.string() + " in " + fixed(t.seconds(), 2) + " s");
         if (index->dim() != dim || index->metric() != ds.metric)
             throw std::invalid_argument("bench: index file does not match the dataset dimension/metric");
     } else {
@@ -139,7 +127,7 @@ std::vector<BenchRow> run_benchmark(Dataset& ds, const BenchOptions& o, bool ver
             };
             Matrix<float> first = next_chunk(std::min(o.stream_train, n));
             index->train(first);
-            log("trained on the first " + std::to_string(first.rows()) + " streamed vectors in " + fmt(t.seconds(), 1) + " s");
+            log("trained on the first " + std::to_string(first.rows()) + " streamed vectors in " + fixed(t.seconds(), 1) + " s");
             index->reserve(n);
             index->add(first);
             first = Matrix<float>();
@@ -155,8 +143,8 @@ std::vector<BenchRow> run_benchmark(Dataset& ds, const BenchOptions& o, bool ver
                     last_report = done;
                     const double s = t.seconds();
                     log("added " + std::to_string(done) + " / " + std::to_string(n) + " vectors, " +
-                        fmt(static_cast<double>(stream.bytes_read()) / s / 1e6, 1) + " MB/s, " + fmt(s, 0) + " s elapsed, ETA " +
-                        fmt(s / static_cast<double>(done) * static_cast<double>(n - done), 0) + " s, RSS " +
+                        fixed(static_cast<double>(stream.bytes_read()) / s / 1e6, 1) + " MB/s, " + fixed(s, 0) + " s elapsed, ETA " +
+                        fixed(s / static_cast<double>(done) * static_cast<double>(n - done), 0) + " s, RSS " +
                         format_bytes(static_cast<double>(current_rss_bytes())));
                 }
             }
@@ -166,7 +154,7 @@ std::vector<BenchRow> run_benchmark(Dataset& ds, const BenchOptions& o, bool ver
             index->build(ds.base);
         }
         build_seconds = t.seconds();
-        log("built " + o.index_type + " over " + std::to_string(n) + " vectors in " + fmt(build_seconds, 2) + " s");
+        log("built " + o.index_type + " over " + std::to_string(n) + " vectors in " + fixed(build_seconds, 2) + " s");
     }
     if (index->size() != n)
         throw std::invalid_argument("bench: index holds " + std::to_string(index->size()) + " vectors, dataset has " +
@@ -217,7 +205,7 @@ std::vector<BenchRow> run_benchmark(Dataset& ds, const BenchOptions& o, bool ver
         row.rounds_per_query = static_cast<double>(result.io_rounds) / static_cast<double>(std::max<std::size_t>(1, result.nq));
         row.read_kb_per_query = static_cast<double>(result.io_bytes) / 1024.0 / static_cast<double>(std::max<std::size_t>(1, result.nq));
         for (const auto& [key, value] : index->stats())
-            row.index_stats += (row.index_stats.empty() ? "" : ";") + key + "=" + fmt(value, 4);
+            row.index_stats += (row.index_stats.empty() ? "" : ";") + key + "=" + fixed(value, 4);
         const auto qps = mean_std(row.qps_runs);
         row.qps_mean = qps.mean;
         row.qps_std = qps.stddev;
@@ -310,9 +298,9 @@ std::string format_table(const std::vector<BenchRow>& rows) {
     for (const auto& r : rows) {
         std::vector<std::string> line = {r.index_type, r.build_params.empty() ? "-" : r.build_params,
                                          r.search_params.empty() ? "-" : r.search_params};
-        for (auto d : depths) line.push_back(fmt(r.recall.at(d), 4));
-        line.insert(line.end(), {fmt(r.distances_per_query, 0), fmt(r.reads_per_query, 1), fmt(r.qps_mean, 1), fmt(r.qps_std, 1), fmt(r.latency.p50_ms, 3),
-                                 fmt(r.latency.p99_ms, 3), fmt(r.build_seconds, 2),
+        for (auto d : depths) line.push_back(fixed(r.recall.at(d), 4));
+        line.insert(line.end(), {fixed(r.distances_per_query, 0), fixed(r.reads_per_query, 1), fixed(r.qps_mean, 1), fixed(r.qps_std, 1), fixed(r.latency.p50_ms, 3),
+                                 fixed(r.latency.p99_ms, 3), fixed(r.build_seconds, 2),
                                  format_bytes(static_cast<double>(r.index_bytes))});
         table.push_back(line);
     }

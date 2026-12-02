@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import csv
 import math
 import pathlib
 import sys
@@ -16,10 +15,10 @@ import matplotlib.pyplot as plt  # noqa: E402
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from compare_libs import load  # noqa: E402
-from plot import SERIES, SURFACE, TEXT, TEXT_2, save, style  # noqa: E402
+from plot import FIGURES, FULL_RESULTS, SERIES, SURFACE, TEXT, TEXT_2, read_csv, save, style  # noqa: E402
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-RESULTS, FIGURES = ROOT / "results", ROOT / "docs" / "figures"
+RESULTS = FULL_RESULTS  # full-size runs, from before the 10,000-vector cap
+
 DATASETS = [("sift", "SIFT1M (128-d)"), ("glove-100", "GloVe-100 (cosine)"), ("dbpedia-openai-100k", "DBpedia OpenAI (1536-d)")]
 
 
@@ -28,7 +27,7 @@ def rows(*names: str, phase: int = 3) -> list[dict]:
     for name in names:
         path = RESULTS / f"phase{phase}-{name}.csv"
         if path.exists():
-            out += list(csv.DictReader(open(path)))
+            out += read_csv(path)
     return out
 
 
@@ -206,7 +205,7 @@ def hard_queries() -> None:
     path = RESULTS / "phase3-perquery.csv"
     if not path.exists():
         return
-    per = list(csv.DictReader(open(path)))
+    per = read_csv(path)
     fig, axes = plt.subplots(1, 2, figsize=(10, 3.9), dpi=150, sharey=True)
     print("\n### Hard queries: mean recall@10 by local intrinsic dimensionality (LID) decile\n")
     for ax, (ds, title) in zip(axes, DATASETS[:2]):

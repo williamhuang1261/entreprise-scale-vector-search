@@ -64,6 +64,7 @@ public:
 
 private:
     struct Connection;
+    class CoreSlot;
     struct Job {
         std::shared_ptr<Connection> conn;
         Frame frame;

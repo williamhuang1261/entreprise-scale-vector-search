@@ -77,6 +77,41 @@ double Args::get_double(const std::string& key, double fallback) const {
     }
 }
 
+std::vector<std::string> Args::get_list(const std::string& key, const std::string& fallback) const {
+    const std::string list = get(key, fallback);
+    std::vector<std::string> out;
+    for (std::size_t start = 0;;) {
+        const auto comma = list.find(',', start);
+        out.push_back(list.substr(start, comma == std::string::npos ? std::string::npos : comma - start));
+        if (comma == std::string::npos) return out;
+        start = comma + 1;
+    }
+}
+
+std::vector<std::size_t> Args::get_sizes(const std::string& key, const std::string& fallback) const {
+    std::vector<std::size_t> out;
+    for (const auto& item : get_list(key, fallback)) {
+        try {
+            out.push_back(parse_size(item));
+        } catch (const std::exception&) {
+            throw std::invalid_argument("option --" + key + " expects a list of sizes, got '" + item + "'");
+        }
+    }
+    return out;
+}
+
+std::vector<double> Args::get_doubles(const std::string& key, const std::string& fallback) const {
+    std::vector<double> out;
+    for (const auto& item : get_list(key, fallback)) {
+        try {
+            out.push_back(std::stod(item));
+        } catch (const std::exception&) {
+            throw std::invalid_argument("option --" + key + " expects a list of numbers, got '" + item + "'");
+        }
+    }
+    return out;
+}
+
 bool Args::flag(const std::string& key) const {
     const auto value = get(key, "false");
     if (value == "true" || value == "1" || value == "yes") return true;

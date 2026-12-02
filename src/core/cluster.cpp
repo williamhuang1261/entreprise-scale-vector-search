@@ -27,6 +27,7 @@
 #include <mach/mach_time.h>
 #endif
 
+#include "bytes.hpp"
 #include "vs/index.hpp"
 #include "vs/io.hpp"
 #include "vs/system.hpp"
@@ -36,35 +37,12 @@ extern char** environ;
 namespace vs::cluster {
 namespace {
 
+using detail::ByteReader;
+using detail::put;
+using detail::put_bytes;
+
 constexpr std::uint32_t kMagic = 0x50525356;  // "VSRP"
 using Clock = std::chrono::steady_clock;
-
-template <typename T>
-void put(std::vector<std::uint8_t>& out, const T& v) {
-    const auto* p = reinterpret_cast<const std::uint8_t*>(&v);
-    out.insert(out.end(), p, p + sizeof(T));
-}
-void put_bytes(std::vector<std::uint8_t>& out, const void* data, std::size_t bytes) {
-    const auto* p = static_cast<const std::uint8_t*>(data);
-    out.insert(out.end(), p, p + bytes);
-}
-
-/// Sequential reader over a payload; throws on overrun (a malformed message).
-struct Reader {
-    const std::vector<std::uint8_t>& buf;
-    std::size_t pos = 0;
-    template <typename T>
-    T get() {
-        T v;
-        bytes(&v, sizeof(T));
-        return v;
-    }
-    void bytes(void* out, std::size_t n) {
-        if (pos + n > buf.size()) throw std::runtime_error("malformed message");
-        std::memcpy(out, buf.data() + pos, n);
-        pos += n;
-    }
-};
 
 bool read_exact(int fd, void* out, std::size_t n) {
     auto* p = static_cast<std::uint8_t*>(out);
@@ -109,6 +87,77 @@ Frame error_frame(std::uint64_t id, const std::string& message) {
     Frame f{kError, id, {}};
     put_bytes(f.payload, message.data(), message.size());
     return f;
+}
+
+// The search message, both directions, in one place.
+//   request:  k, nq, dim (u32 each), spec length (u32), spec bytes, nq * dim floats
+//   response: nq, k (u32), distance computations (u64), search seconds (f64), nq * k labels (i64),
+//             nq * k distances (f32)
+struct SearchRequest {
+    std::uint32_t k = 0, nq = 0, dim = 0;
+    std::string spec;
+    std::vector<float> queries;
+};
+struct SearchResponse {
+    std::uint32_t nq = 0, k = 0;
+    std::uint64_t distance_computations = 0;
+    double seconds = 0;
+    std::vector<label_t> labels;
+    std::vector<float> distances;
+};
+
+std::vector<std::uint8_t> encode(std::uint32_t k, std::uint32_t nq, std::uint32_t dim, const std::string& spec, const float* queries) {
+    std::vector<std::uint8_t> out;
+    put(out, k);
+    put(out, nq);
+    put(out, dim);
+    put(out, static_cast<std::uint32_t>(spec.size()));
+    put_bytes(out, spec.data(), spec.size());
+    put_bytes(out, queries, static_cast<std::size_t>(nq) * dim * sizeof(float));
+    return out;
+}
+
+SearchRequest decode_request(const std::vector<std::uint8_t>& payload) {
+    ByteReader in{payload};
+    SearchRequest r;
+    r.k = in.get<std::uint32_t>();
+    r.nq = in.get<std::uint32_t>();
+    r.dim = in.get<std::uint32_t>();
+    const auto spec_len = in.get<std::uint32_t>();
+    if (spec_len > in.remaining()) throw std::runtime_error("malformed message");  // before allocating
+    r.spec.resize(spec_len);
+    in.bytes(r.spec.data(), spec_len);
+    if (static_cast<std::uint64_t>(r.nq) * r.dim * sizeof(float) != in.remaining()) throw std::runtime_error("malformed message");
+    r.queries.resize(static_cast<std::size_t>(r.nq) * r.dim);
+    in.bytes(r.queries.data(), r.queries.size() * sizeof(float));
+    return r;
+}
+
+std::vector<std::uint8_t> encode(const SearchResponse& r) {
+    std::vector<std::uint8_t> out;
+    put(out, r.nq);
+    put(out, r.k);
+    put(out, r.distance_computations);
+    put(out, r.seconds);
+    put_bytes(out, r.labels.data(), r.labels.size() * sizeof(label_t));
+    put_bytes(out, r.distances.data(), r.distances.size() * sizeof(float));
+    return out;
+}
+
+SearchResponse decode_response(const std::vector<std::uint8_t>& payload) {
+    ByteReader in{payload};
+    SearchResponse r;
+    r.nq = in.get<std::uint32_t>();
+    r.k = in.get<std::uint32_t>();
+    r.distance_computations = in.get<std::uint64_t>();
+    r.seconds = in.get<double>();
+    const std::size_t count = static_cast<std::size_t>(r.nq) * r.k;
+    if (count * (sizeof(label_t) + sizeof(float)) != in.remaining()) throw std::runtime_error("malformed message");
+    r.labels.resize(count);
+    r.distances.resize(count);
+    in.bytes(r.labels.data(), count * sizeof(label_t));
+    in.bytes(r.distances.data(), count * sizeof(float));
+    return r;
 }
 
 double seconds_since(Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); }
@@ -170,6 +219,28 @@ ShardServer::ShardServer(std::unique_ptr<Index> index, std::vector<label_t> glob
 }
 
 ShardServer::~ShardServer() { stop(); }
+
+/// Holds one of the server's search cores for its lifetime (waits until one is free).
+class ShardServer::CoreSlot {
+public:
+    explicit CoreSlot(ShardServer& s) : s_(s) {
+        std::unique_lock lock(s_.mutex_);
+        s_.cores_cv_.wait(lock, [&] { return s_.stopping_ || s_.busy_ < s_.cores_; });
+        ++s_.busy_;
+    }
+    ~CoreSlot() {
+        {
+            std::lock_guard lock(s_.mutex_);
+            --s_.busy_;
+        }
+        s_.cores_cv_.notify_one();
+    }
+    CoreSlot(const CoreSlot&) = delete;
+    CoreSlot& operator=(const CoreSlot&) = delete;
+
+private:
+    ShardServer& s_;
+};
 
 std::size_t ShardServer::size() const { return index_->size(); }
 
@@ -262,19 +333,11 @@ void ShardServer::handle(const Job& job) {
     const Frame& req = job.frame;
     try {
         Frame resp{req.op, req.id, {}};
-        Reader in{req.payload};
+        ByteReader in{req.payload};  // small messages; search has its own decoder
         switch (req.op) {
             case kSearch: {
-                const auto k = in.get<std::uint32_t>(), nq = in.get<std::uint32_t>(), dim = in.get<std::uint32_t>();
-                const auto spec_len = in.get<std::uint32_t>();
-                if (spec_len > req.payload.size()) throw std::runtime_error("malformed message");
-                std::string spec(spec_len, '\0');
-                in.bytes(spec.data(), spec.size());
-                if (dim != index_->dim()) throw std::invalid_argument("dimension mismatch");
-                if (static_cast<std::uint64_t>(nq) * dim * sizeof(float) > req.payload.size())
-                    throw std::runtime_error("malformed message");
-                std::vector<float> queries(static_cast<std::size_t>(nq) * dim);
-                in.bytes(queries.data(), queries.size() * sizeof(float));
+                const SearchRequest q = decode_request(req.payload);
+                if (q.dim != index_->dim()) throw std::invalid_argument("dimension mismatch");
                 // Injected delay first, without holding a core: a slow network or a paused process.
                 double delay_us;
                 {
@@ -285,34 +348,21 @@ void ShardServer::handle(const Job& job) {
                         delay_us += faults_.straggler_us;
                 }
                 if (delay_us > 0) std::this_thread::sleep_for(std::chrono::duration<double, std::micro>(delay_us));
-                {
-                    std::unique_lock lock(mutex_);
-                    cores_cv_.wait(lock, [&] { return stopping_ || busy_ < cores_; });
-                    ++busy_;
-                }
                 SearchResult r;
                 Timer timer;
-                try {
-                    r = index_->search({queries.data(), nq, dim}, k, {1, Params::parse(spec)});
-                } catch (...) {
-                    std::lock_guard lock(mutex_);
-                    --busy_;
-                    cores_cv_.notify_one();
-                    throw;
-                }
-                const double secs = timer.seconds();
                 {
-                    std::lock_guard lock(mutex_);
-                    --busy_;
+                    const CoreSlot slot(*this);
+                    r = index_->search({q.queries.data(), q.nq, q.dim}, q.k, {1, Params::parse(q.spec)});
                 }
-                cores_cv_.notify_one();
-                put(resp.payload, nq);
-                put(resp.payload, k);
-                put(resp.payload, static_cast<std::uint64_t>(r.distance_computations));
-                put(resp.payload, secs);
+                SearchResponse out;
+                out.nq = q.nq;
+                out.k = q.k;
+                out.distance_computations = r.distance_computations;
+                out.seconds = timer.seconds();
                 for (auto& l : r.labels) l = l >= 0 ? ids_[static_cast<std::size_t>(l)] : -1;  // local -> global
-                put_bytes(resp.payload, r.labels.data(), r.labels.size() * sizeof(label_t));
-                put_bytes(resp.payload, r.distances.data(), r.distances.size() * sizeof(float));
+                out.labels = std::move(r.labels);
+                out.distances = std::move(r.distances);
+                resp.payload = encode(out);
                 break;
             }
             case kInfo:
@@ -372,7 +422,7 @@ void Client::set_faults(const Faults& faults) {
 
 std::size_t Client::info_size() {
     const Frame r = call({kInfo, 0, {}});
-    Reader in{r.payload};
+    ByteReader in{r.payload};
     return static_cast<std::size_t>(in.get<std::uint64_t>());
 }
 
@@ -448,13 +498,8 @@ QueryResult Coordinator::search(const float* query, std::size_t dim, std::size_t
     result.shard_ids = route(query, dim);
     result.shards = result.shard_ids.size();
     const std::size_t shard_k = config_.shard_k ? config_.shard_k : k;
-    Frame request{kSearch, 0, {}};
-    put(request.payload, static_cast<std::uint32_t>(shard_k));
-    put(request.payload, std::uint32_t{1});
-    put(request.payload, static_cast<std::uint32_t>(dim));
-    put(request.payload, static_cast<std::uint32_t>(config_.search_spec.size()));
-    put_bytes(request.payload, config_.search_spec.data(), config_.search_spec.size());
-    put_bytes(request.payload, query, dim * sizeof(float));
+    const Frame request{kSearch, 0,
+                        encode(static_cast<std::uint32_t>(shard_k), 1, static_cast<std::uint32_t>(dim), config_.search_spec, query)};
 
     struct ShardState {
         std::uint32_t shard;
@@ -591,17 +636,11 @@ QueryResult Coordinator::search(const float* query, std::size_t dim, std::size_t
                 continue;
             }
             st.done = true;
-            Reader in{resp.payload};
-            in.get<std::uint32_t>();
-            const auto rk = in.get<std::uint32_t>();
-            result.distance_computations += in.get<std::uint64_t>();
-            result.server_seconds += in.get<double>();
-            std::vector<label_t> labels(rk);
-            std::vector<float> dists(rk);
-            in.bytes(labels.data(), rk * sizeof(label_t));
-            in.bytes(dists.data(), rk * sizeof(float));
-            for (std::size_t j = 0; j < rk; ++j)
-                if (labels[j] >= 0) merged.push_back({dists[j], labels[j]});
+            const SearchResponse answer = decode_response(resp.payload);
+            result.distance_computations += answer.distance_computations;
+            result.server_seconds += answer.seconds;
+            for (std::size_t j = 0; j < answer.labels.size(); ++j)
+                if (answer.labels[j] >= 0) merged.push_back({answer.distances[j], answer.labels[j]});
         }
     }
     // Requests still in flight (hedge losers) are left to arrive; later reads skip them by id.
