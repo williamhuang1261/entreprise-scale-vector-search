@@ -18,18 +18,13 @@ namespace {
 
 constexpr std::size_t kChunk = 4096;
 
-/// C (d x d) = A^T B for row-major A, B with n rows each.
-void gemm_tn(std::size_t n, std::size_t d, const float* a, const float* b, float* c) {
 #if VS_HAVE_ACCELERATE
+/// C (d x d) = A^T B for row-major A, B with n rows each (OPQ training).
+void gemm_tn(std::size_t n, std::size_t d, const float* a, const float* b, float* c) {
     cblas_sgemm(CblasRowMajor, CblasTrans, CblasNoTrans, static_cast<int>(d), static_cast<int>(d), static_cast<int>(n),
                 1.0f, a, static_cast<int>(d), b, static_cast<int>(d), 0.0f, c, static_cast<int>(d));
-#else
-    std::fill(c, c + d * d, 0.0f);
-    for (std::size_t r = 0; r < n; ++r)
-        for (std::size_t i = 0; i < d; ++i)
-            for (std::size_t j = 0; j < d; ++j) c[i * d + j] += a[r * d + i] * b[r * d + j];
-#endif
 }
+#endif
 
 /// rows x d matrix times the transpose of an orthonormal d x d matrix whose rows are the new axes.
 void rotate(const float* x, std::size_t rows, std::size_t d, const std::vector<float>& rot, float* out) {
@@ -466,8 +461,9 @@ public:
 
 private:
     ProductQuantizer pq_;
-    std::size_t opq_iters_, m_, nbits_;
-    std::uint64_t seed_;
+    // Training parameters: unused where OPQ cannot be trained (no LAPACK).
+    [[maybe_unused]] std::size_t opq_iters_, m_, nbits_;
+    [[maybe_unused]] std::uint64_t seed_;
     std::vector<float> rot_;
 };
 
