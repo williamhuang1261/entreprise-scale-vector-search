@@ -2,6 +2,7 @@
 // from the same data as the write-ups) and its raw result tables.
 
 import { fmt, renderFigure } from "./chart.js";
+import { playgroundPage } from "./playground.js";
 
 const view = document.getElementById("view");
 let bundle = null;
@@ -51,6 +52,10 @@ function overview() {
       "brute force to compressed, SSD-resident, filtered, distributed and adaptive search. Each phase below has its " +
       "results as interactive charts, the same data as the published write-ups.",
   }, view);
+  const cta = html("p", { className: "callout" }, view);
+  cta.append("Want to try it yourself? ");
+  html("a", { href: "#/playground", textContent: "Open the playground" }, cta);
+  cta.append(" to build an index and search it live in your browser.");
   const grid = html("div", { className: "phase-grid" }, view);
   for (const p of bundle.phases) {
     const card = html("a", { className: "phase-card", href: `#/phase/${p.phase}` }, grid);
@@ -135,11 +140,26 @@ function downloadCsv(name, t) {
 
 // ---- routing ----------------------------------------------------------------------------------------
 
+function markNav(page) {
+  for (const a of document.querySelectorAll("header nav a[data-nav]")) {
+    if (a.dataset.nav === page) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  }
+}
+
 async function route() {
   const m = location.hash.match(/^#\/phase\/(\d+)$/);
   try {
-    if (m) await phasePage(Number(m[1]));
-    else overview();
+    if (location.hash === "#/playground") {
+      markNav("playground");
+      await playgroundPage(view);
+    } else if (m) {
+      markNav("results");
+      await phasePage(Number(m[1]));
+    } else {
+      markNav("results");
+      overview();
+    }
   } catch (e) {
     view.replaceChildren(html("p", { className: "error", textContent: `Something went wrong: ${e.message}` }));
   }

@@ -1,0 +1,1633 @@
+{
+ "machine": "Apple M4, native build, 1 thread",
+ "rows": [
+  {
+   "dataset": "sift",
+   "type": "flat",
+   "build": {},
+   "search": {},
+   "recall_at_10": 1.0,
+   "qps": 13502.3,
+   "lat_p50_ms": 0.0754,
+   "dist_per_query": 10000.0,
+   "build_s": 0.0
+  },
+  {
+   "dataset": "sift",
+   "type": "hnsw",
+   "build": {
+    "M": "16",
+    "ef_construction": "200"
+   },
+   "search": {
+    "ef": "10"
+   },
+   "recall_at_10": 0.8812,
+   "qps": 245711.1,
+   "lat_p50_ms": 0.0043,
+   "dist_per_query": 230.8,
+   "build_s": 0.563
+  },
+  {
+   "dataset": "sift",
+   "type": "hnsw",
+   "build": {
+    "M": "16",
+    "ef_construction": "200"
+   },
+   "search": {
+    "ef": "16"
+   },
+   "recall_at_10": 0.9422,
+   "qps": 164838.4,
+   "lat_p50_ms": 0.0063,
+   "dist_per_query": 299.4,
+   "build_s": 0.563
+  },
+  {
+   "dataset": "sift",
+   "type": "hnsw",
+   "build": {
+    "M": "16",
+    "ef_construction": "200"
+   },
+   "search": {
+    "ef": "24"
+   },
+   "recall_at_10": 0.9788,
+   "qps": 115183.9,
+   "lat_p50_ms": 0.0089,
+   "dist_per_query": 385.9,
+   "build_s": 0.563
+  },
+  {
+   "dataset": "sift",
+   "type": "hnsw",
+   "build": {
+    "M": "16",
+    "ef_construction": "200"
+   },
+   "search": {
+    "ef": "32"
+   },
+   "recall_at_10": 0.9886,
+   "qps": 90655.1,
+   "lat_p50_ms": 0.0117,
+   "dist_per_query": 465.4,
+   "build_s": 0.563
+  },
+  {
+   "dataset": "sift",
+   "type": "hnsw",
+   "build": {
+    "M": "16",
+    "ef_construction": "200"
+   },
+   "search": {
+    "ef": "48"
+   },
+   "recall_at_10": 0.9972,
+   "qps": 62954.7,
+   "lat_p50_ms": 0.0166,
+   "dist_per_query": 610.0,
+   "build_s": 0.563
+  },
+  {
+   "dataset": "sift",
+   "type": "hnsw",
+   "build": {
+    "M": "16",
+    "ef_construction": "200"
+   },
+   "search": {
+    "ef": "64"
+   },
+   "recall_at_10": 0.9986,
+   "qps": 48901.6,
+   "lat_p50_ms": 0.0214,
+   "dist_per_query": 738.8,
+   "build_s": 0.563
+  },
+  {
+   "dataset": "sift",
+   "type": "hnsw",
+   "build": {
+    "M": "16",
+    "ef_construction": "200"
+   },
+   "search": {
+    "ef": "96"
+   },
+   "recall_at_10": 0.9992,
+   "qps": 34354.0,
+   "lat_p50_ms": 0.0303,
+   "dist_per_query": 962.0,
+   "build_s": 0.563
+  },
+  {
+   "dataset": "sift",
+   "type": "hnsw",
+   "build": {
+    "M": "16",
+    "ef_construction": "200"
+   },
+   "search": {
+    "ef": "128"
+   },
+   "recall_at_10": 0.9998,
+   "qps": 26959.9,
+   "lat_p50_ms": 0.0385,
+   "dist_per_query": 1154.0,
+   "build_s": 0.563
+  },
+  {
+   "dataset": "sift",
+   "type": "hnsw",
+   "build": {
+    "M": "16",
+    "ef_construction": "200"
+   },
+   "search": {
+    "ef": "192"
+   },
+   "recall_at_10": 1.0,
+   "qps": 19011.3,
+   "lat_p50_ms": 0.0546,
+   "dist_per_query": 1471.6,
+   "build_s": 0.563
+  },
+  {
+   "dataset": "sift",
+   "type": "hnsw",
+   "build": {
+    "M": "16",
+    "ef_construction": "200"
+   },
+   "search": {
+    "ef": "256"
+   },
+   "recall_at_10": 1.0,
+   "qps": 14626.2,
+   "lat_p50_ms": 0.0699,
+   "dist_per_query": 1734.4,
+   "build_s": 0.563
+  },
+  {
+   "dataset": "sift",
+   "type": "vamana",
+   "build": {
+    "R": "32",
+    "alpha": "1.2"
+   },
+   "search": {
+    "ef": "10"
+   },
+   "recall_at_10": 0.8616,
+   "qps": 123414.1,
+   "lat_p50_ms": 0.0075,
+   "dist_per_query": 363.6,
+   "build_s": 1.209
+  },
+  {
+   "dataset": "sift",
+   "type": "vamana",
+   "build": {
+    "R": "32",
+    "alpha": "1.2"
+   },
+   "search": {
+    "ef": "16"
+   },
+   "recall_at_10": 0.9426,
+   "qps": 86235.0,
+   "lat_p50_ms": 0.0109,
+   "dist_per_query": 452.9,
+   "build_s": 1.209
+  },
+  {
+   "dataset": "sift",
+   "type": "vamana",
+   "build": {
+    "R": "32",
+    "alpha": "1.2"
+   },
+   "search": {
+    "ef": "24"
+   },
+   "recall_at_10": 0.979,
+   "qps": 63263.9,
+   "lat_p50_ms": 0.0149,
+   "dist_per_query": 543.6,
+   "build_s": 1.209
+  },
+  {
+   "dataset": "sift",
+   "type": "vamana",
+   "build": {
+    "R": "32",
+    "alpha": "1.2"
+   },
+   "search": {
+    "ef": "32"
+   },
+   "recall_at_10": 0.9884,
+   "qps": 53805.8,
+   "lat_p50_ms": 0.0179,
+   "dist_per_query": 618.9,
+   "build_s": 1.209
+  },
+  {
+   "dataset": "sift",
+   "type": "vamana",
+   "build": {
+    "R": "32",
+    "alpha": "1.2"
+   },
+   "search": {
+    "ef": "48"
+   },
+   "recall_at_10": 0.9952,
+   "qps": 40426.3,
+   "lat_p50_ms": 0.0239,
+   "dist_per_query": 748.8,
+   "build_s": 1.209
+  },
+  {
+   "dataset": "sift",
+   "type": "vamana",
+   "build": {
+    "R": "32",
+    "alpha": "1.2"
+   },
+   "search": {
+    "ef": "64"
+   },
+   "recall_at_10": 0.9966,
+   "qps": 33588.8,
+   "lat_p50_ms": 0.0289,
+   "dist_per_query": 861.2,
+   "build_s": 1.209
+  },
+  {
+   "dataset": "sift",
+   "type": "vamana",
+   "build": {
+    "R": "32",
+    "alpha": "1.2"
+   },
+   "search": {
+    "ef": "96"
+   },
+   "recall_at_10": 0.9986,
+   "qps": 25425.6,
+   "lat_p50_ms": 0.0387,
+   "dist_per_query": 1052.6,
+   "build_s": 1.209
+  },
+  {
+   "dataset": "sift",
+   "type": "vamana",
+   "build": {
+    "R": "32",
+    "alpha": "1.2"
+   },
+   "search": {
+    "ef": "128"
+   },
+   "recall_at_10": 0.999,
+   "qps": 20764.1,
+   "lat_p50_ms": 0.0473,
+   "dist_per_query": 1214.8,
+   "build_s": 1.209
+  },
+  {
+   "dataset": "sift",
+   "type": "vamana",
+   "build": {
+    "R": "32",
+    "alpha": "1.2"
+   },
+   "search": {
+    "ef": "192"
+   },
+   "recall_at_10": 0.9996,
+   "qps": 15654.6,
+   "lat_p50_ms": 0.0627,
+   "dist_per_query": 1485.9,
+   "build_s": 1.209
+  },
+  {
+   "dataset": "sift",
+   "type": "vamana",
+   "build": {
+    "R": "32",
+    "alpha": "1.2"
+   },
+   "search": {
+    "ef": "256"
+   },
+   "recall_at_10": 0.9996,
+   "qps": 12591.0,
+   "lat_p50_ms": 0.0795,
+   "dist_per_query": 1710.0,
+   "build_s": 1.209
+  },
+  {
+   "dataset": "sift",
+   "type": "ivf",
+   "build": {
+    "nlist": "100"
+   },
+   "search": {
+    "nprobe": "1"
+   },
+   "recall_at_10": 0.4316,
+   "qps": 466470.5,
+   "lat_p50_ms": 0.0028,
+   "dist_per_query": 219.0,
+   "build_s": 0.071
+  },
+  {
+   "dataset": "sift",
+   "type": "ivf",
+   "build": {
+    "nlist": "100"
+   },
+   "search": {
+    "nprobe": "2"
+   },
+   "recall_at_10": 0.6126,
+   "qps": 303262.0,
+   "lat_p50_ms": 0.004,
+   "dist_per_query": 332.0,
+   "build_s": 0.071
+  },
+  {
+   "dataset": "sift",
+   "type": "ivf",
+   "build": {
+    "nlist": "100"
+   },
+   "search": {
+    "nprobe": "4"
+   },
+   "recall_at_10": 0.7942,
+   "qps": 192711.3,
+   "lat_p50_ms": 0.0059,
+   "dist_per_query": 560.5,
+   "build_s": 0.071
+  },
+  {
+   "dataset": "sift",
+   "type": "ivf",
+   "build": {
+    "nlist": "100"
+   },
+   "search": {
+    "nprobe": "8"
+   },
+   "recall_at_10": 0.9268,
+   "qps": 115846.7,
+   "lat_p50_ms": 0.0095,
+   "dist_per_query": 999.7,
+   "build_s": 0.071
+  },
+  {
+   "dataset": "sift",
+   "type": "ivf",
+   "build": {
+    "nlist": "100"
+   },
+   "search": {
+    "nprobe": "16"
+   },
+   "recall_at_10": 0.9884,
+   "qps": 67064.5,
+   "lat_p50_ms": 0.0162,
+   "dist_per_query": 1850.4,
+   "build_s": 0.071
+  },
+  {
+   "dataset": "sift",
+   "type": "ivf",
+   "build": {
+    "nlist": "100"
+   },
+   "search": {
+    "nprobe": "32"
+   },
+   "recall_at_10": 0.9994,
+   "qps": 37458.8,
+   "lat_p50_ms": 0.0277,
+   "dist_per_query": 3483.2,
+   "build_s": 0.071
+  },
+  {
+   "dataset": "sift",
+   "type": "ivf",
+   "build": {
+    "nlist": "100"
+   },
+   "search": {
+    "nprobe": "64"
+   },
+   "recall_at_10": 1.0,
+   "qps": 22178.8,
+   "lat_p50_ms": 0.0457,
+   "dist_per_query": 6065.5,
+   "build_s": 0.071
+  },
+  {
+   "dataset": "sift",
+   "type": "quant",
+   "build": {
+    "M": "32",
+    "q": "pq"
+   },
+   "search": {
+    "rerank": "0"
+   },
+   "recall_at_10": 0.8038,
+   "qps": 13933.5,
+   "lat_p50_ms": 0.0736,
+   "dist_per_query": 10000.0,
+   "build_s": 1.744
+  },
+  {
+   "dataset": "sift",
+   "type": "quant",
+   "build": {
+    "M": "32",
+    "q": "pq"
+   },
+   "search": {
+    "rerank": "1"
+   },
+   "recall_at_10": 0.8038,
+   "qps": 14054.7,
+   "lat_p50_ms": 0.0729,
+   "dist_per_query": 10010.0,
+   "build_s": 1.744
+  },
+  {
+   "dataset": "sift",
+   "type": "quant",
+   "build": {
+    "M": "32",
+    "q": "pq"
+   },
+   "search": {
+    "rerank": "2"
+   },
+   "recall_at_10": 0.9688,
+   "qps": 13597.4,
+   "lat_p50_ms": 0.0747,
+   "dist_per_query": 10020.0,
+   "build_s": 1.744
+  },
+  {
+   "dataset": "sift",
+   "type": "quant",
+   "build": {
+    "M": "32",
+    "q": "pq"
+   },
+   "search": {
+    "rerank": "5"
+   },
+   "recall_at_10": 0.9992,
+   "qps": 12752.0,
+   "lat_p50_ms": 0.0792,
+   "dist_per_query": 10050.0,
+   "build_s": 1.744
+  },
+  {
+   "dataset": "sift",
+   "type": "quant",
+   "build": {
+    "M": "32",
+    "q": "pq"
+   },
+   "search": {
+    "rerank": "10"
+   },
+   "recall_at_10": 1.0,
+   "qps": 11417.4,
+   "lat_p50_ms": 0.0887,
+   "dist_per_query": 10100.0,
+   "build_s": 1.744
+  },
+  {
+   "dataset": "sift",
+   "type": "quant",
+   "build": {
+    "M": "32",
+    "q": "pq"
+   },
+   "search": {
+    "rerank": "20"
+   },
+   "recall_at_10": 1.0,
+   "qps": 10278.4,
+   "lat_p50_ms": 0.0969,
+   "dist_per_query": 10200.0,
+   "build_s": 1.744
+  },
+  {
+   "dataset": "sift",
+   "type": "ivfpq",
+   "build": {
+    "M": "16",
+    "keep_raw": "1",
+    "nlist": "100"
+   },
+   "search": {
+    "nprobe": "1",
+    "rerank": "10"
+   },
+   "recall_at_10": 0.4186,
+   "qps": 101185.6,
+   "lat_p50_ms": 0.0113,
+   "dist_per_query": 302.5,
+   "build_s": 1.383
+  },
+  {
+   "dataset": "sift",
+   "type": "ivfpq",
+   "build": {
+    "M": "16",
+    "keep_raw": "1",
+    "nlist": "100"
+   },
+   "search": {
+    "nprobe": "2",
+    "rerank": "10"
+   },
+   "recall_at_10": 0.6134,
+   "qps": 81663.6,
+   "lat_p50_ms": 0.0133,
+   "dist_per_query": 420.0,
+   "build_s": 1.383
+  },
+  {
+   "dataset": "sift",
+   "type": "ivfpq",
+   "build": {
+    "M": "16",
+    "keep_raw": "1",
+    "nlist": "100"
+   },
+   "search": {
+    "nprobe": "4",
+    "rerank": "10"
+   },
+   "recall_at_10": 0.7906,
+   "qps": 65412.5,
+   "lat_p50_ms": 0.0163,
+   "dist_per_query": 630.7,
+   "build_s": 1.383
+  },
+  {
+   "dataset": "sift",
+   "type": "ivfpq",
+   "build": {
+    "M": "16",
+    "keep_raw": "1",
+    "nlist": "100"
+   },
+   "search": {
+    "nprobe": "8",
+    "rerank": "10"
+   },
+   "recall_at_10": 0.9258,
+   "qps": 51096.8,
+   "lat_p50_ms": 0.021,
+   "dist_per_query": 1051.0,
+   "build_s": 1.383
+  },
+  {
+   "dataset": "sift",
+   "type": "ivfpq",
+   "build": {
+    "M": "16",
+    "keep_raw": "1",
+    "nlist": "100"
+   },
+   "search": {
+    "nprobe": "16",
+    "rerank": "10"
+   },
+   "recall_at_10": 0.989,
+   "qps": 39227.8,
+   "lat_p50_ms": 0.0265,
+   "dist_per_query": 1884.1,
+   "build_s": 1.383
+  },
+  {
+   "dataset": "sift",
+   "type": "ivfpq",
+   "build": {
+    "M": "16",
+    "keep_raw": "1",
+    "nlist": "100"
+   },
+   "search": {
+    "nprobe": "32",
+    "rerank": "10"
+   },
+   "recall_at_10": 0.9984,
+   "qps": 28019.0,
+   "lat_p50_ms": 0.0364,
+   "dist_per_query": 3498.1,
+   "build_s": 1.383
+  },
+  {
+   "dataset": "sift",
+   "type": "ivfpq",
+   "build": {
+    "M": "16",
+    "keep_raw": "1",
+    "nlist": "100"
+   },
+   "search": {
+    "nprobe": "64",
+    "rerank": "10"
+   },
+   "recall_at_10": 0.9986,
+   "qps": 18376.6,
+   "lat_p50_ms": 0.0564,
+   "dist_per_query": 6304.2,
+   "build_s": 1.383
+  },
+  {
+   "dataset": "sift",
+   "type": "kdtree",
+   "build": {},
+   "search": {
+    "max_leaves": "1"
+   },
+   "recall_at_10": 0.0472,
+   "qps": 2515417.0,
+   "lat_p50_ms": 0.0005,
+   "dist_per_query": 9.8,
+   "build_s": 0.003
+  },
+  {
+   "dataset": "sift",
+   "type": "kdtree",
+   "build": {},
+   "search": {
+    "max_leaves": "4"
+   },
+   "recall_at_10": 0.1156,
+   "qps": 928443.8,
+   "lat_p50_ms": 0.0011,
+   "dist_per_query": 39.0,
+   "build_s": 0.003
+  },
+  {
+   "dataset": "sift",
+   "type": "kdtree",
+   "build": {},
+   "search": {
+    "max_leaves": "16"
+   },
+   "recall_at_10": 0.244,
+   "qps": 314225.1,
+   "lat_p50_ms": 0.0031,
+   "dist_per_query": 155.9,
+   "build_s": 0.003
+  },
+  {
+   "dataset": "sift",
+   "type": "kdtree",
+   "build": {},
+   "search": {
+    "max_leaves": "64"
+   },
+   "recall_at_10": 0.4974,
+   "qps": 97907.4,
+   "lat_p50_ms": 0.0102,
+   "dist_per_query": 624.3,
+   "build_s": 0.003
+  },
+  {
+   "dataset": "sift",
+   "type": "kdtree",
+   "build": {},
+   "search": {
+    "max_leaves": "256"
+   },
+   "recall_at_10": 0.8646,
+   "qps": 26431.5,
+   "lat_p50_ms": 0.0387,
+   "dist_per_query": 2498.3,
+   "build_s": 0.003
+  },
+  {
+   "dataset": "sift",
+   "type": "lsh",
+   "build": {},
+   "search": {
+    "probes": "1"
+   },
+   "recall_at_10": 0.0652,
+   "qps": 173562.4,
+   "lat_p50_ms": 0.0059,
+   "dist_per_query": 9.1,
+   "build_s": 0.02
+  },
+  {
+   "dataset": "sift",
+   "type": "lsh",
+   "build": {},
+   "search": {
+    "probes": "2"
+   },
+   "recall_at_10": 0.0876,
+   "qps": 171302.0,
+   "lat_p50_ms": 0.0063,
+   "dist_per_query": 13.0,
+   "build_s": 0.02
+  },
+  {
+   "dataset": "sift",
+   "type": "lsh",
+   "build": {},
+   "search": {
+    "probes": "4"
+   },
+   "recall_at_10": 0.1158,
+   "qps": 149669.0,
+   "lat_p50_ms": 0.0072,
+   "dist_per_query": 18.9,
+   "build_s": 0.02
+  },
+  {
+   "dataset": "sift",
+   "type": "lsh",
+   "build": {},
+   "search": {
+    "probes": "8"
+   },
+   "recall_at_10": 0.147,
+   "qps": 119308.7,
+   "lat_p50_ms": 0.0091,
+   "dist_per_query": 27.9,
+   "build_s": 0.02
+  },
+  {
+   "dataset": "sift",
+   "type": "lsh",
+   "build": {},
+   "search": {
+    "probes": "16"
+   },
+   "recall_at_10": 0.1824,
+   "qps": 87028.8,
+   "lat_p50_ms": 0.0119,
+   "dist_per_query": 38.9,
+   "build_s": 0.02
+  },
+  {
+   "dataset": "sift",
+   "type": "lsh",
+   "build": {},
+   "search": {
+    "probes": "32"
+   },
+   "recall_at_10": 0.1976,
+   "qps": 59077.0,
+   "lat_p50_ms": 0.0174,
+   "dist_per_query": 47.2,
+   "build_s": 0.02
+  },
+  {
+   "dataset": "sift",
+   "type": "lsh",
+   "build": {},
+   "search": {
+    "probes": "64"
+   },
+   "recall_at_10": 0.1976,
+   "qps": 59138.9,
+   "lat_p50_ms": 0.0174,
+   "dist_per_query": 47.2,
+   "build_s": 0.02
+  },
+  {
+   "dataset": "glove-100",
+   "type": "flat",
+   "build": {},
+   "search": {},
+   "recall_at_10": 1.0,
+   "qps": 16029.9,
+   "lat_p50_ms": 0.061,
+   "dist_per_query": 10000.0,
+   "build_s": 0.0
+  },
+  {
+   "dataset": "glove-100",
+   "type": "hnsw",
+   "build": {
+    "M": "16",
+    "ef_construction": "200"
+   },
+   "search": {
+    "ef": "10"
+   },
+   "recall_at_10": 0.6198,
+   "qps": 179021.2,
+   "lat_p50_ms": 0.0055,
+   "dist_per_query": 356.1,
+   "build_s": 0.816
+  },
+  {
+   "dataset": "glove-100",
+   "type": "hnsw",
+   "build": {
+    "M": "16",
+    "ef_construction": "200"
+   },
+   "search": {
+    "ef": "16"
+   },
+   "recall_at_10": 0.7078,
+   "qps": 121134.2,
+   "lat_p50_ms": 0.0083,
+   "dist_per_query": 476.9,
+   "build_s": 0.816
+  },
+  {
+   "dataset": "glove-100",
+   "type": "hnsw",
+   "build": {
+    "M": "16",
+    "ef_construction": "200"
+   },
+   "search": {
+    "ef": "24"
+   },
+   "recall_at_10": 0.7798,
+   "qps": 84696.5,
+   "lat_p50_ms": 0.0119,
+   "dist_per_query": 624.2,
+   "build_s": 0.816
+  },
+  {
+   "dataset": "glove-100",
+   "type": "hnsw",
+   "build": {
+    "M": "16",
+    "ef_construction": "200"
+   },
+   "search": {
+    "ef": "32"
+   },
+   "recall_at_10": 0.8268,
+   "qps": 65921.1,
+   "lat_p50_ms": 0.0153,
+   "dist_per_query": 764.3,
+   "build_s": 0.816
+  },
+  {
+   "dataset": "glove-100",
+   "type": "hnsw",
+   "build": {
+    "M": "16",
+    "ef_construction": "200"
+   },
+   "search": {
+    "ef": "48"
+   },
+   "recall_at_10": 0.8844,
+   "qps": 45424.7,
+   "lat_p50_ms": 0.0226,
+   "dist_per_query": 1030.3,
+   "build_s": 0.816
+  },
+  {
+   "dataset": "glove-100",
+   "type": "hnsw",
+   "build": {
+    "M": "16",
+    "ef_construction": "200"
+   },
+   "search": {
+    "ef": "64"
+   },
+   "recall_at_10": 0.92,
+   "qps": 34904.5,
+   "lat_p50_ms": 0.0293,
+   "dist_per_query": 1285.0,
+   "build_s": 0.816
+  },
+  {
+   "dataset": "glove-100",
+   "type": "hnsw",
+   "build": {
+    "M": "16",
+    "ef_construction": "200"
+   },
+   "search": {
+    "ef": "96"
+   },
+   "recall_at_10": 0.9556,
+   "qps": 23101.2,
+   "lat_p50_ms": 0.0427,
+   "dist_per_query": 1760.5,
+   "build_s": 0.816
+  },
+  {
+   "dataset": "glove-100",
+   "type": "hnsw",
+   "build": {
+    "M": "16",
+    "ef_construction": "200"
+   },
+   "search": {
+    "ef": "128"
+   },
+   "recall_at_10": 0.9724,
+   "qps": 18144.5,
+   "lat_p50_ms": 0.0545,
+   "dist_per_query": 2198.5,
+   "build_s": 0.816
+  },
+  {
+   "dataset": "glove-100",
+   "type": "hnsw",
+   "build": {
+    "M": "16",
+    "ef_construction": "200"
+   },
+   "search": {
+    "ef": "192"
+   },
+   "recall_at_10": 0.9874,
+   "qps": 12750.1,
+   "lat_p50_ms": 0.0799,
+   "dist_per_query": 2969.1,
+   "build_s": 0.816
+  },
+  {
+   "dataset": "glove-100",
+   "type": "hnsw",
+   "build": {
+    "M": "16",
+    "ef_construction": "200"
+   },
+   "search": {
+    "ef": "256"
+   },
+   "recall_at_10": 0.9944,
+   "qps": 9708.5,
+   "lat_p50_ms": 0.1044,
+   "dist_per_query": 3633.9,
+   "build_s": 0.816
+  },
+  {
+   "dataset": "glove-100",
+   "type": "vamana",
+   "build": {
+    "R": "32",
+    "alpha": "1.2"
+   },
+   "search": {
+    "ef": "10"
+   },
+   "recall_at_10": 0.6254,
+   "qps": 165392.7,
+   "lat_p50_ms": 0.0061,
+   "dist_per_query": 308.2,
+   "build_s": 1.523
+  },
+  {
+   "dataset": "glove-100",
+   "type": "vamana",
+   "build": {
+    "R": "32",
+    "alpha": "1.2"
+   },
+   "search": {
+    "ef": "16"
+   },
+   "recall_at_10": 0.7168,
+   "qps": 111891.2,
+   "lat_p50_ms": 0.009,
+   "dist_per_query": 405.8,
+   "build_s": 1.523
+  },
+  {
+   "dataset": "glove-100",
+   "type": "vamana",
+   "build": {
+    "R": "32",
+    "alpha": "1.2"
+   },
+   "search": {
+    "ef": "24"
+   },
+   "recall_at_10": 0.7738,
+   "qps": 80201.4,
+   "lat_p50_ms": 0.0125,
+   "dist_per_query": 522.3,
+   "build_s": 1.523
+  },
+  {
+   "dataset": "glove-100",
+   "type": "vamana",
+   "build": {
+    "R": "32",
+    "alpha": "1.2"
+   },
+   "search": {
+    "ef": "32"
+   },
+   "recall_at_10": 0.811,
+   "qps": 62724.6,
+   "lat_p50_ms": 0.0159,
+   "dist_per_query": 632.2,
+   "build_s": 1.523
+  },
+  {
+   "dataset": "glove-100",
+   "type": "vamana",
+   "build": {
+    "R": "32",
+    "alpha": "1.2"
+   },
+   "search": {
+    "ef": "48"
+   },
+   "recall_at_10": 0.8552,
+   "qps": 44739.2,
+   "lat_p50_ms": 0.0228,
+   "dist_per_query": 831.2,
+   "build_s": 1.523
+  },
+  {
+   "dataset": "glove-100",
+   "type": "vamana",
+   "build": {
+    "R": "32",
+    "alpha": "1.2"
+   },
+   "search": {
+    "ef": "64"
+   },
+   "recall_at_10": 0.8812,
+   "qps": 35296.3,
+   "lat_p50_ms": 0.0291,
+   "dist_per_query": 1020.1,
+   "build_s": 1.523
+  },
+  {
+   "dataset": "glove-100",
+   "type": "vamana",
+   "build": {
+    "R": "32",
+    "alpha": "1.2"
+   },
+   "search": {
+    "ef": "96"
+   },
+   "recall_at_10": 0.9156,
+   "qps": 25161.9,
+   "lat_p50_ms": 0.0404,
+   "dist_per_query": 1367.4,
+   "build_s": 1.523
+  },
+  {
+   "dataset": "glove-100",
+   "type": "vamana",
+   "build": {
+    "R": "32",
+    "alpha": "1.2"
+   },
+   "search": {
+    "ef": "128"
+   },
+   "recall_at_10": 0.9326,
+   "qps": 19669.2,
+   "lat_p50_ms": 0.0522,
+   "dist_per_query": 1684.7,
+   "build_s": 1.523
+  },
+  {
+   "dataset": "glove-100",
+   "type": "vamana",
+   "build": {
+    "R": "32",
+    "alpha": "1.2"
+   },
+   "search": {
+    "ef": "192"
+   },
+   "recall_at_10": 0.9584,
+   "qps": 13282.2,
+   "lat_p50_ms": 0.0764,
+   "dist_per_query": 2242.5,
+   "build_s": 1.523
+  },
+  {
+   "dataset": "glove-100",
+   "type": "vamana",
+   "build": {
+    "R": "32",
+    "alpha": "1.2"
+   },
+   "search": {
+    "ef": "256"
+   },
+   "recall_at_10": 0.9694,
+   "qps": 10313.4,
+   "lat_p50_ms": 0.0993,
+   "dist_per_query": 2725.4,
+   "build_s": 1.523
+  },
+  {
+   "dataset": "glove-100",
+   "type": "ivf",
+   "build": {
+    "nlist": "100"
+   },
+   "search": {
+    "nprobe": "1"
+   },
+   "recall_at_10": 0.3512,
+   "qps": 466781.6,
+   "lat_p50_ms": 0.0026,
+   "dist_per_query": 231.2,
+   "build_s": 0.072
+  },
+  {
+   "dataset": "glove-100",
+   "type": "ivf",
+   "build": {
+    "nlist": "100"
+   },
+   "search": {
+    "nprobe": "2"
+   },
+   "recall_at_10": 0.4948,
+   "qps": 321039.2,
+   "lat_p50_ms": 0.0037,
+   "dist_per_query": 357.3,
+   "build_s": 0.072
+  },
+  {
+   "dataset": "glove-100",
+   "type": "ivf",
+   "build": {
+    "nlist": "100"
+   },
+   "search": {
+    "nprobe": "4"
+   },
+   "recall_at_10": 0.62,
+   "qps": 214296.4,
+   "lat_p50_ms": 0.0054,
+   "dist_per_query": 588.7,
+   "build_s": 0.072
+  },
+  {
+   "dataset": "glove-100",
+   "type": "ivf",
+   "build": {
+    "nlist": "100"
+   },
+   "search": {
+    "nprobe": "8"
+   },
+   "recall_at_10": 0.7336,
+   "qps": 129446.1,
+   "lat_p50_ms": 0.0085,
+   "dist_per_query": 1028.5,
+   "build_s": 0.072
+  },
+  {
+   "dataset": "glove-100",
+   "type": "ivf",
+   "build": {
+    "nlist": "100"
+   },
+   "search": {
+    "nprobe": "16"
+   },
+   "recall_at_10": 0.8436,
+   "qps": 77173.5,
+   "lat_p50_ms": 0.0139,
+   "dist_per_query": 1908.0,
+   "build_s": 0.072
+  },
+  {
+   "dataset": "glove-100",
+   "type": "ivf",
+   "build": {
+    "nlist": "100"
+   },
+   "search": {
+    "nprobe": "32"
+   },
+   "recall_at_10": 0.936,
+   "qps": 43766.8,
+   "lat_p50_ms": 0.0245,
+   "dist_per_query": 3616.0,
+   "build_s": 0.072
+  },
+  {
+   "dataset": "glove-100",
+   "type": "ivf",
+   "build": {
+    "nlist": "100"
+   },
+   "search": {
+    "nprobe": "64"
+   },
+   "recall_at_10": 0.9916,
+   "qps": 24005.7,
+   "lat_p50_ms": 0.0433,
+   "dist_per_query": 6914.6,
+   "build_s": 0.072
+  },
+  {
+   "dataset": "glove-100",
+   "type": "quant",
+   "build": {
+    "M": "25",
+    "q": "pq"
+   },
+   "search": {
+    "rerank": "0"
+   },
+   "recall_at_10": 0.6402,
+   "qps": 15848.9,
+   "lat_p50_ms": 0.0651,
+   "dist_per_query": 10000.0,
+   "build_s": 1.383
+  },
+  {
+   "dataset": "glove-100",
+   "type": "quant",
+   "build": {
+    "M": "25",
+    "q": "pq"
+   },
+   "search": {
+    "rerank": "1"
+   },
+   "recall_at_10": 0.6402,
+   "qps": 15732.8,
+   "lat_p50_ms": 0.0649,
+   "dist_per_query": 10010.0,
+   "build_s": 1.383
+  },
+  {
+   "dataset": "glove-100",
+   "type": "quant",
+   "build": {
+    "M": "25",
+    "q": "pq"
+   },
+   "search": {
+    "rerank": "2"
+   },
+   "recall_at_10": 0.8382,
+   "qps": 15377.7,
+   "lat_p50_ms": 0.0675,
+   "dist_per_query": 10020.0,
+   "build_s": 1.383
+  },
+  {
+   "dataset": "glove-100",
+   "type": "quant",
+   "build": {
+    "M": "25",
+    "q": "pq"
+   },
+   "search": {
+    "rerank": "5"
+   },
+   "recall_at_10": 0.9608,
+   "qps": 14052.0,
+   "lat_p50_ms": 0.0724,
+   "dist_per_query": 10050.0,
+   "build_s": 1.383
+  },
+  {
+   "dataset": "glove-100",
+   "type": "quant",
+   "build": {
+    "M": "25",
+    "q": "pq"
+   },
+   "search": {
+    "rerank": "10"
+   },
+   "recall_at_10": 0.9918,
+   "qps": 12646.9,
+   "lat_p50_ms": 0.0798,
+   "dist_per_query": 10100.0,
+   "build_s": 1.383
+  },
+  {
+   "dataset": "glove-100",
+   "type": "quant",
+   "build": {
+    "M": "25",
+    "q": "pq"
+   },
+   "search": {
+    "rerank": "20"
+   },
+   "recall_at_10": 0.9996,
+   "qps": 10767.1,
+   "lat_p50_ms": 0.0942,
+   "dist_per_query": 10200.0,
+   "build_s": 1.383
+  },
+  {
+   "dataset": "glove-100",
+   "type": "ivfpq",
+   "build": {
+    "M": "10",
+    "keep_raw": "1",
+    "nlist": "100"
+   },
+   "search": {
+    "nprobe": "1",
+    "rerank": "10"
+   },
+   "recall_at_10": 0.362,
+   "qps": 110558.9,
+   "lat_p50_ms": 0.01,
+   "dist_per_query": 314.3,
+   "build_s": 1.149
+  },
+  {
+   "dataset": "glove-100",
+   "type": "ivfpq",
+   "build": {
+    "M": "10",
+    "keep_raw": "1",
+    "nlist": "100"
+   },
+   "search": {
+    "nprobe": "2",
+    "rerank": "10"
+   },
+   "recall_at_10": 0.4998,
+   "qps": 90760.4,
+   "lat_p50_ms": 0.0119,
+   "dist_per_query": 438.5,
+   "build_s": 1.149
+  },
+  {
+   "dataset": "glove-100",
+   "type": "ivfpq",
+   "build": {
+    "M": "10",
+    "keep_raw": "1",
+    "nlist": "100"
+   },
+   "search": {
+    "nprobe": "4",
+    "rerank": "10"
+   },
+   "recall_at_10": 0.6094,
+   "qps": 72250.4,
+   "lat_p50_ms": 0.0149,
+   "dist_per_query": 670.4,
+   "build_s": 1.149
+  },
+  {
+   "dataset": "glove-100",
+   "type": "ivfpq",
+   "build": {
+    "M": "10",
+    "keep_raw": "1",
+    "nlist": "100"
+   },
+   "search": {
+    "nprobe": "8",
+    "rerank": "10"
+   },
+   "recall_at_10": 0.6858,
+   "qps": 57765.5,
+   "lat_p50_ms": 0.018,
+   "dist_per_query": 1117.7,
+   "build_s": 1.149
+  },
+  {
+   "dataset": "glove-100",
+   "type": "ivfpq",
+   "build": {
+    "M": "10",
+    "keep_raw": "1",
+    "nlist": "100"
+   },
+   "search": {
+    "nprobe": "16",
+    "rerank": "10"
+   },
+   "recall_at_10": 0.7378,
+   "qps": 45036.2,
+   "lat_p50_ms": 0.0223,
+   "dist_per_query": 2017.2,
+   "build_s": 1.149
+  },
+  {
+   "dataset": "glove-100",
+   "type": "ivfpq",
+   "build": {
+    "M": "10",
+    "keep_raw": "1",
+    "nlist": "100"
+   },
+   "search": {
+    "nprobe": "32",
+    "rerank": "10"
+   },
+   "recall_at_10": 0.768,
+   "qps": 33138.9,
+   "lat_p50_ms": 0.0317,
+   "dist_per_query": 3775.1,
+   "build_s": 1.149
+  },
+  {
+   "dataset": "glove-100",
+   "type": "ivfpq",
+   "build": {
+    "M": "10",
+    "keep_raw": "1",
+    "nlist": "100"
+   },
+   "search": {
+    "nprobe": "64",
+    "rerank": "10"
+   },
+   "recall_at_10": 0.7806,
+   "qps": 22075.8,
+   "lat_p50_ms": 0.0468,
+   "dist_per_query": 7167.1,
+   "build_s": 1.149
+  },
+  {
+   "dataset": "glove-100",
+   "type": "kdtree",
+   "build": {},
+   "search": {
+    "max_leaves": "1"
+   },
+   "recall_at_10": 0.0166,
+   "qps": 2327987.5,
+   "lat_p50_ms": 0.0005,
+   "dist_per_query": 9.8,
+   "build_s": 0.003
+  },
+  {
+   "dataset": "glove-100",
+   "type": "kdtree",
+   "build": {},
+   "search": {
+    "max_leaves": "4"
+   },
+   "recall_at_10": 0.0456,
+   "qps": 924496.2,
+   "lat_p50_ms": 0.0011,
+   "dist_per_query": 39.1,
+   "build_s": 0.003
+  },
+  {
+   "dataset": "glove-100",
+   "type": "kdtree",
+   "build": {},
+   "search": {
+    "max_leaves": "16"
+   },
+   "recall_at_10": 0.1148,
+   "qps": 332850.9,
+   "lat_p50_ms": 0.0031,
+   "dist_per_query": 156.2,
+   "build_s": 0.003
+  },
+  {
+   "dataset": "glove-100",
+   "type": "kdtree",
+   "build": {},
+   "search": {
+    "max_leaves": "64"
+   },
+   "recall_at_10": 0.2714,
+   "qps": 103370.8,
+   "lat_p50_ms": 0.0095,
+   "dist_per_query": 625.0,
+   "build_s": 0.003
+  },
+  {
+   "dataset": "glove-100",
+   "type": "kdtree",
+   "build": {},
+   "search": {
+    "max_leaves": "256"
+   },
+   "recall_at_10": 0.578,
+   "qps": 29899.1,
+   "lat_p50_ms": 0.0334,
+   "dist_per_query": 2500.1,
+   "build_s": 0.003
+  },
+  {
+   "dataset": "glove-100",
+   "type": "lsh",
+   "build": {},
+   "search": {
+    "probes": "1"
+   },
+   "recall_at_10": 0.0236,
+   "qps": 376545.2,
+   "lat_p50_ms": 0.0033,
+   "dist_per_query": 12.2,
+   "build_s": 0.004
+  },
+  {
+   "dataset": "glove-100",
+   "type": "lsh",
+   "build": {},
+   "search": {
+    "probes": "2"
+   },
+   "recall_at_10": 0.033,
+   "qps": 335316.3,
+   "lat_p50_ms": 0.0036,
+   "dist_per_query": 18.1,
+   "build_s": 0.004
+  },
+  {
+   "dataset": "glove-100",
+   "type": "lsh",
+   "build": {},
+   "search": {
+    "probes": "4"
+   },
+   "recall_at_10": 0.0512,
+   "qps": 267390.1,
+   "lat_p50_ms": 0.0045,
+   "dist_per_query": 29.2,
+   "build_s": 0.004
+  },
+  {
+   "dataset": "glove-100",
+   "type": "lsh",
+   "build": {},
+   "search": {
+    "probes": "8"
+   },
+   "recall_at_10": 0.0788,
+   "qps": 197498.9,
+   "lat_p50_ms": 0.0059,
+   "dist_per_query": 49.3,
+   "build_s": 0.004
+  },
+  {
+   "dataset": "glove-100",
+   "type": "lsh",
+   "build": {},
+   "search": {
+    "probes": "16"
+   },
+   "recall_at_10": 0.1082,
+   "qps": 139735.1,
+   "lat_p50_ms": 0.008,
+   "dist_per_query": 79.6,
+   "build_s": 0.004
+  },
+  {
+   "dataset": "glove-100",
+   "type": "lsh",
+   "build": {},
+   "search": {
+    "probes": "32"
+   },
+   "recall_at_10": 0.1082,
+   "qps": 141932.9,
+   "lat_p50_ms": 0.0078,
+   "dist_per_query": 79.6,
+   "build_s": 0.004
+  },
+  {
+   "dataset": "glove-100",
+   "type": "lsh",
+   "build": {},
+   "search": {
+    "probes": "64"
+   },
+   "recall_at_10": 0.1082,
+   "qps": 142636.2,
+   "lat_p50_ms": 0.0077,
+   "dist_per_query": 79.6,
+   "build_s": 0.004
+  }
+ ]
+}

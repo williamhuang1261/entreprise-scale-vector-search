@@ -5,7 +5,7 @@
 const SVG = "http://www.w3.org/2000/svg";
 
 // The published figures use the light palette; each hex maps to its role so dark mode can restep it.
-const LIGHT_SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#4a3aa7", "#e34948"];
+export const LIGHT_SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#4a3aa7", "#e34948"];
 const ROLES = { "#0b0b0b": "var(--text-primary)", "#52514e": "var(--text-secondary)", "#e4e3df": "var(--grid)" };
 
 export function colorOf(hex) {
@@ -150,6 +150,7 @@ export function renderFigure(container, spec, { caption = "", link = "" } = {}) 
   const hidden = new Set();
   const entries = legendEntries(spec);
 
+  container._observer?.disconnect();  // redrawn in place (the playground): drop the old watcher
   container.replaceChildren();
   container.classList.add("figure");
   const head = html("div", { className: "figure-head" }, container);
@@ -201,6 +202,7 @@ export function renderFigure(container, spec, { caption = "", link = "" } = {}) 
     }
   });
   observer.observe(grid);
+  container._observer = observer;
   draw();
 }
 
@@ -224,11 +226,15 @@ function drawPanel(host, p, width, hidden, titled) {
   const clipId = `clip-${Math.random().toString(36).slice(2)}`;
   el("rect", { x: -6, y: -6, width: iw + 12, height: ih + 12 }, el("clipPath", { id: clipId }, el("defs", {}, svg)));
 
-  // grid and axes
+  // grid and axes; x labels that would collide with the previous one are left out (gridline kept)
+  let lastRight = -Infinity;
   for (const t of sx.ticks) {
     if (!sx.contains(t.value)) continue;
     const x = sx.map(t.value);
     el("line", { x1: x, y1: 0, x2: x, y2: ih, stroke: "var(--grid)", "stroke-width": 1 }, g);
+    const half = (t.label.length * 6.2) / 2;
+    if (x - half < lastRight + 6) continue;
+    lastRight = x + half;
     const label = el("text", { x, y: ih + 16, "text-anchor": "middle", fill: "var(--text-muted)", "font-size": 11 }, g);
     label.textContent = t.label;
   }

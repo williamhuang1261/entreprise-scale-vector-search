@@ -1,10 +1,14 @@
 <!doctype html>
 <meta charset="utf-8">
+<link rel="icon" href="data:,">
 <title>Results explorer UI check</title>
 <!--
-  Drives the results explorer like a user and reports what happened: every phase page renders its
-  figures; hovering a point shows a tooltip; a legend click hides a series; "Show data" opens a
-  table. Serve dashboard/ (python3 -m http.server from it) and open /tools/ui_check.html.
+  Drives the site like a user and reports what happened: every phase page renders its figures;
+  hovering a point shows a tooltip; a legend click hides a series; "Show data" opens a table; the
+  playground builds HNSW on SIFT in the browser, measures it with recall identical to the M4
+  reference, sweeps every setting and inspects a query. Build the engine first
+  (scripts/build_dashboard.sh), serve dashboard/ (python3 -m http.server from it) and open
+  /tools/ui_check.html.
   The report is shown on the page and POSTed to /result when a test server accepts it.
 -->
 <pre id="out">running…</pre>
@@ -27,7 +31,8 @@
   async function visit(hash) {
     frame.contentWindow.location.hash = hash;
     const doc = frame.contentDocument;
-    await waitFor(() => doc.querySelector("h1")?.textContent.startsWith(hash === "#/" ? "Vector" : "Phase"));
+    const title = hash === "#/" ? "Vector" : hash === "#/playground" ? "Playground" : "Phase";
+    await waitFor(() => doc.querySelector("h1")?.textContent.startsWith(title));
     await waitFor(() => !doc.querySelector(".figure .muted") || doc.querySelectorAll(".figure .muted").length === 0);
     await sleep(200);
     return doc;
@@ -73,7 +78,29 @@
   await sleep(50);
   report.checks.table = { rows: figure.querySelectorAll(".data-table tbody tr").length, label: show.textContent };
 
-  const ok = Object.values(report.pages).every((p) => p.figures > 0 && p.errors === 0) && report.checks.tooltip &&
+  // Playground: build HNSW on SIFT (the defaults), measure, sweep, inspect.
+  const pg = await visit("#/playground");
+  const build = await waitFor(() => pg.querySelector("button.primary"), 20000);
+  build.click();
+  const recallTile = await waitFor(() => {
+    const t = pg.querySelector(".tile");
+    return t && t.querySelector(".tile-value").textContent !== "–" ? t : null;
+  }, 60000);
+  const measured = recallTile?.querySelector(".tile-value").textContent;
+  const reference = recallTile?.querySelector(".tile-ref").textContent.replace("M4 native: ", "");
+  const sweep = [...pg.querySelectorAll("button")].find((b) => b.textContent === "Sweep every setting");
+  await waitFor(() => !pg.querySelector("[role=status]")?.textContent.startsWith("Measuring"), 20000);
+  sweep.click();
+  await sleep(300);
+  await waitFor(() => [...pg.querySelectorAll("[role=status]")].every((n) => !n.textContent.startsWith("Measuring")), 120000);
+  const chartPoints = pg.querySelectorAll(".pg-right svg.chart circle").length;
+  const inspected = await waitFor(() => pg.querySelectorAll(".pg-right table tbody tr").length, 20000);
+  report.checks.playground = { measured, reference, chartPoints, inspectedRows: inspected,
+                               status: pg.querySelector(".card [role=status]")?.textContent };
+
+  const ok = report.checks.playground.measured === report.checks.playground.reference &&
+    report.checks.playground.chartPoints >= 10 && report.checks.playground.inspectedRows === 10 &&
+    Object.values(report.pages).every((p) => p.figures > 0 && p.errors === 0) && report.checks.tooltip &&
     report.checks.legend.pressed === "false" && report.checks.legend.pathsAfter < report.checks.legend.pathsBefore &&
     report.checks.table.rows > 0;
   report.ok = Boolean(ok);
