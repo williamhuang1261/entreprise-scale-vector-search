@@ -192,6 +192,8 @@ async function buildIndex(entry, d) {
     if (config.index) await engine("free", { index: config.index });
     config.index = index;
     config.info = info;
+    // Now the most recent build: move it last so the cleanup below never frees it.
+    state.configs = [...state.configs.filter((c) => c !== config), config];
   } else {
     if (state.configs.length >= MAX_CONFIGS) await dropConfig(state.configs[0]);
     config = { key, dataset: d.name, type: entry.type, entry, build, choice: { ...state.choice },
@@ -331,6 +333,7 @@ async function runSweep(ui) {
   } finally {
     state.busy = false;
   }
+  if (pendingKnob) runKnob(ui);  // the slider moved during the sweep: measure where it stopped
 }
 
 async function measure(cur, value, minMs) {
