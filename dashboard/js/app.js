@@ -45,7 +45,7 @@ applyTheme(document.documentElement.dataset.theme ?? "system");
 function overview() {
   document.title = "Vector search results";
   view.replaceChildren();
-  html("h1", { textContent: "Vector search at an enterprise scale" }, view);
+  html("h1", { textContent: "Results" }, view);
   html("p", {
     className: "lede",
     textContent: "A from-scratch study of the techniques that make vector search work at scale, in nine phases: from " +
@@ -53,17 +53,23 @@ function overview() {
       "results as interactive charts, the same data as the published write-ups.",
   }, view);
   const cta = html("p", { className: "callout" }, view);
-  cta.append("Want to try it yourself? ");
-  html("a", { href: "#/playground", textContent: "Open the playground" }, cta);
-  cta.append(" to build an index and search it live in your browser.");
+  html("span", { textContent: "The search engine also runs in this page, compiled to WebAssembly" }, cta);
+  html("a", { href: "#/playground", textContent: "Build an index in the playground" }, cta);
   const grid = html("div", { className: "phase-grid" }, view);
   for (const p of bundle.phases) {
     const card = html("a", { className: "phase-card", href: `#/phase/${p.phase}` }, grid);
-    html("div", { className: "num", textContent: `Phase ${p.phase}` }, card);
+    html("span", { className: "num mono", textContent: `Phase ${p.phase}` }, card);
     html("h3", { textContent: p.title }, card);
-    html("p", { textContent: p.summary }, card);
-    html("span", { className: "muted", textContent: `${p.figures.length} interactive figure${p.figures.length === 1 ? "" : "s"}` }, card);
+    html("p", { textContent: firstSentence(p.summary) }, card);
+    const n = p.figures.length;
+    html("span", { className: "count mono", textContent: `${n} interactive figure${n === 1 ? "" : "s"}` }, card);
   }
+}
+
+/// The first sentence of a summary: whole, never cut mid-sentence.
+function firstSentence(text) {
+  const m = text.match(/^.*?[.!?](?=\s+[A-Z]|$)/);
+  return m ? m[0] : text;
 }
 
 async function phasePage(n) {
@@ -103,7 +109,9 @@ function rawTables(n) {
   html("p", { className: "muted", textContent: "Every measurement behind this phase, as recorded by the benchmark harness." }, view);
   for (const t of tables) {
     const details = html("details", { className: "raw" }, view);
-    html("summary", { textContent: `phase${t.phase}-${t.name} · ${t.rows.length} row${t.rows.length === 1 ? "" : "s"} · ${t.size}` }, details);
+    const summary = html("summary", {}, details);
+    html("span", { className: "mono", textContent: `phase${t.phase}-${t.name}` }, summary);
+    summary.append(` · ${t.rows.length} row${t.rows.length === 1 ? "" : "s"} · ${t.size}`);
     details.addEventListener("toggle", () => {
       if (!details.open || details.dataset.ready) return;
       details.dataset.ready = "1";

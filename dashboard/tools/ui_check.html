@@ -87,7 +87,7 @@
     return t && t.querySelector(".tile-value").textContent !== "–" ? t : null;
   }, 60000);
   const measured = recallTile?.querySelector(".tile-value").textContent;
-  const reference = recallTile?.querySelector(".tile-ref").textContent.replace("M4 native: ", "");
+  const reference = recallTile?.querySelector(".tile-ref").textContent.replace("M4 ", "");
   const sweep = [...pg.querySelectorAll("button")].find((b) => b.textContent === "Sweep every setting");
   await waitFor(() => !pg.querySelector("[role=status]")?.textContent.startsWith("Measuring"), 20000);
   sweep.click();
