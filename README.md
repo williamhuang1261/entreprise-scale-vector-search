@@ -6,6 +6,17 @@ search effort as a research direction. Everything is implemented in C++20 and me
 against exact ground truth, on public benchmark datasets. The project runs on a laptop, from brute force
 up to 100 million vectors.
 
+## Try it in your browser
+
+**[Open the interactive dashboard →](https://williamhuang1261.github.io/entreprise-scale-vector-search/)**
+
+- **Explore the results:** every figure from the write-ups as an interactive chart, with the raw measurements.
+- **Use the playground:** build an index and search it live. The C++ search engine is compiled to
+  WebAssembly and runs in the page, with recall identical to the native build and speed compared with
+  an Apple M4.
+
+[![The playground: an IVF and an HNSW index built in the browser, their recall-vs-speed curves next to the same builds on an Apple M4](dashboard/preview.png)](https://williamhuang1261.github.io/entreprise-scale-vector-search/#/playground)
+
 ## Highlights
 
 - **Faster than FAISS and hnswlib.** The HNSW index answers a query in 0.055 ms at 96% recall on
@@ -26,8 +37,8 @@ up to 100 million vectors.
 ![vsearch vs. hnswlib and FAISS](docs/figures/phase3-libs.png)
 
 **Built with:** C++20, ARM NEON SIMD, Apple Accelerate (BLAS/LAPACK), multithreading, TCP networking,
-CMake, Catch2 (also run under AddressSanitizer and UBSan), and Python (NumPy, Matplotlib) for data
-preparation and figures.
+CMake, Catch2 (also run under AddressSanitizer and UBSan), WebAssembly (Emscripten) and plain
+JavaScript for the dashboard, and Python (NumPy, Matplotlib) for data preparation and figures.
 
 All numbers are from a MacBook Pro with an Apple M4 (4 performance + 6 efficiency cores) and 16 GB
 of RAM.
@@ -37,6 +48,7 @@ of RAM.
 ### Phase write-ups
 
 Each write-up covers what was built, the results with figures, what they mean, and how to reproduce them.
+The same figures are interactive in the [dashboard](https://williamhuang1261.github.io/entreprise-scale-vector-search/).
 
 | Phase | Write-up | Key result |
 |---|---|---|
@@ -136,6 +148,8 @@ include/vs/        public headers of the core library
   bench.hpp          benchmark harness (recall, throughput, latency, memory)
 src/core/          core library implementation (vs_core)
 src/cli/           the vsearch command-line tool
+src/wasm/          the dashboard's search engine: vs_core compiled to WebAssembly, behind a small C API
+dashboard/         the dashboard site (static HTML/JS): results explorer, playground, exported data
 tests/             unit tests (Catch2)
 scripts/           dataset download and conversion, experiments, figures
 docs/              one write-up per phase, with figures
@@ -162,6 +176,13 @@ scripts/fetch_datasets.sh siftsmall sift glove-100 dbpedia-openai-100k bigann-10
 # benchmark: prints a table and appends one row per search configuration to results/<dataset>.csv
 ./build/vsearch bench --dataset=sift --index=hnsw --search="ef=16|32|64"
 ./build/vsearch help
+```
+
+The dashboard runs locally the same way it does on GitHub Pages (needs Emscripten for the engine):
+
+```sh
+scripts/build_dashboard.sh          # compile the engine to WebAssembly into dashboard/wasm/
+cd dashboard && python3 -m http.server 8001    # then open http://localhost:8001
 ```
 
 A few examples:

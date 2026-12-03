@@ -1,0 +1,71 @@
+name: Dashboard
+
+# The in-browser dashboard (dashboard/): compiles the search engine to WebAssembly, checks it on the
+# committed data, runs a browser smoke test, and publishes the site to GitHub Pages on every push to
+# main. Pull requests get the build and the tests, not the deploy.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dashboard-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: mymindstorm/setup-emsdk@v16
+        with:
+          version: 7.0.1
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Build the search engine (WebAssembly)
+        run: scripts/build_dashboard.sh
+
+      - name: Check the engine on the exported data
+        run: node dashboard/tools/data_check.mjs
+
+      - name: Browser smoke test
+        run: |
+          npm install --no-save --no-package-lock playwright@1
+          npx playwright install --with-deps chromium
+          node dashboard/tools/smoke.mjs
+
+      - name: Assemble the site (without the developer tools)
+        run: |
+          mkdir _site
+          cp -R dashboard/. _site/
+          rm -rf _site/tools
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5
