@@ -222,7 +222,7 @@ function describeIndex(note, config) {
   note.replaceChildren();
   note.append(`Built ${config.label}: ${seconds(config.info.build_s)} in your browser`);
   if (native) note.append(` (M4 native: ${seconds(native.build_s)})`);
-  note.append(`, ${(config.info.memory_bytes / 2 ** 20).toFixed(1)} MB in memory.`);
+  note.append(`, ${(config.info.memory_bytes / 2 ** 20).toFixed(1)} MB in memory`);
 }
 
 // ---- 2. search ----------------------------------------------------------------------------------------
@@ -240,7 +240,7 @@ function renderSearch(ui) {
   box.querySelectorAll(":scope > :not(h2)").forEach((n) => n.remove());
   const cur = state.current?.config;
   if (!cur) {
-    html("p", { className: "muted", textContent: "Build an index first." }, box);
+    html("p", { className: "muted", textContent: "Build an index first" }, box);
     return;
   }
   const entry = cur.entry;
@@ -259,7 +259,7 @@ function renderSearch(ui) {
       scheduleKnob(ui);
     });
   } else {
-    html("p", { className: "muted small", textContent: "Brute force has no setting to tune: it always compares every vector." }, box);
+    html("p", { className: "muted small", textContent: "Brute force has no setting to tune: it always compares every vector" }, box);
   }
   const tiles = html("div", { className: "tiles" }, box);
   ui.tiles = {
@@ -359,7 +359,8 @@ function showResult(ui, r) {
     return;
   }
   const n = r.native;
-  const ref = (text) => (n ? `M4 native: ${text}` : "No M4 reference for this build");
+  // The signature: each measured value paired with the same build's value on the Apple M4.
+  const ref = (text) => (n ? `M4 ${text}` : "No M4 reference for this build");
   t.recall.value.textContent = r.recall_at_k.toFixed(3);
   t.recall.ref.textContent = ref(n ? n.recall_at_10.toFixed(3) : "");
   t.qps.value.textContent = fmt(r.qps);
@@ -434,7 +435,7 @@ function renderInspector(ui) {
   box.querySelectorAll(":scope > :not(h2)").forEach((n) => n.remove());
   const cur = state.current?.config;
   if (!cur) {
-    html("p", { className: "muted", textContent: "Build an index to see which neighbors one query finds." }, box);
+    html("p", { className: "muted", textContent: "Build an index to see which neighbors one query finds" }, box);
     return;
   }
   const d = datasetOf(cur.dataset);
@@ -449,7 +450,7 @@ function renderInspector(ui) {
     const q = Math.max(0, Math.min(d.queries - 1, Number(input.value) || 0));
     input.value = q;
     if (!cur.index) {
-      out.textContent = "This index was freed to save memory: build it again to inspect it.";
+      out.textContent = "This index was freed to save memory: build it again to inspect it";
       return;
     }
     const values = knobValues(cur.entry, cur.choice);
@@ -477,7 +478,7 @@ function showQuery(out, r, search, q, metric) {
   html("p", {
     className: "small",
     textContent: `Query ${q}${search ? ` with ${search}` : ""}: found ${[...found].filter((l) => truth.has(l)).length} of the ` +
-      `${r.truth.length} true nearest neighbors, after ${fmt(r.distance_computations)} distance computations.`,
+      `${r.truth.length} true nearest neighbors, after ${fmt(r.distance_computations)} distance computations`,
   }, out);
   const wrap = html("div", { className: "data-table" }, out);
   const table = html("table", {}, wrap);
