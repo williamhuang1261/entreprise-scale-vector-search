@@ -163,8 +163,10 @@ h2 {
   margin: 0 0 16px;
 }
 
+/* Small supporting text. --text-muted (about 3.5:1) is kept for chart ticks; text people read uses
+   the secondary ink, which clears 4.5:1 on both surfaces. */
 .muted {
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-size: 13px;
 }
 
@@ -199,7 +201,7 @@ h2 {
 
 .phase-card .num {
   font-size: 12px;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
@@ -381,9 +383,199 @@ details.raw summary {
   color: var(--series-8);
 }
 
+/* ---- playground ------------------------------------------------------------------------------ */
+
+.callout {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 8px;
+  padding: 10px 14px;
+  max-width: 760px;
+}
+
+.playground {
+  display: grid;
+  grid-template-columns: minmax(280px, 380px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 860px) {
+  .playground {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.pg-left,
+.pg-right {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px 16px 16px;
+  min-width: 0;
+}
+
+.card h2 {
+  font-size: 16px;
+  margin: 0 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.card .figure {
+  border: none;
+  padding: 0;
+  margin: 0;
+}
+
+.step {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--surface);
+  font-size: 12px;
+}
+
+.small {
+  font-size: 13px;
+}
+
+fieldset.choices {
+  border: none;
+  padding: 0;
+  margin: 0 0 6px;
+}
+
+fieldset.choices legend,
+.field > span {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 4px;
+}
+
+.choice {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 3px 0;
+  cursor: pointer;
+}
+
+.field {
+  display: grid;
+  gap: 4px;
+  margin: 10px 0;
+}
+
+.field.inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+.field.inline > span {
+  margin: 0;
+}
+
+select,
+input[type="number"] {
+  font: inherit;
+  color: var(--text-primary);
+  background: var(--page);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 8px;
+  max-width: 100%;
+}
+
+input[type="number"] {
+  width: 90px;
+}
+
+input[type="range"] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 12px;
+}
+
+.actions button {
+  font: inherit;
+  font-size: 14px;
+  color: var(--text-primary);
+  background: var(--page);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+
+.actions button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.tile {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.tile-label {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.tile-value {
+  font-size: 22px;
+  font-weight: 650;
+  margin: 2px 0;
+}
+
+.tile-ref {
+  font-size: 12px;
+}
+
+td.miss {
+  font-weight: 600;
+}
+
 footer.site {
   border-top: 1px solid var(--border);
   padding: 20px 0 32px;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-size: 13px;
 }

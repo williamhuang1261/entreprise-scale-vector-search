@@ -80,7 +80,12 @@ results/
 *.vsi
 # ...except the small, license-checked export the dashboard serves (scripts/export_web_data.py)
 !dashboard/data/
+# The dashboard's engine is built (scripts/build_dashboard.sh), not committed
+dashboard/wasm/
 
 # Python
 .venv/
 __pycache__/
+
+# Playwright for the dashboard smoke test (npm install --no-save playwright)
+node_modules/
