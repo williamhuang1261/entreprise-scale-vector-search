@@ -2,6 +2,7 @@
 // from the same data as the write-ups) and its raw result tables.
 
 import { fmt, renderFigure } from "./chart.js";
+import { clusterPage, leaveCluster } from "./cluster.js";
 import { playgroundPage } from "./playground.js";
 
 const view = document.getElementById("view");
@@ -55,6 +56,7 @@ function overview() {
   const cta = html("p", { className: "callout" }, view);
   html("span", { textContent: "The search engine also runs in this page, compiled to WebAssembly" }, cta);
   html("a", { href: "#/playground", textContent: "Build an index in the playground" }, cta);
+  html("a", { href: "#/cluster", textContent: "Run a cluster of shard servers" }, cta);
   const grid = html("div", { className: "phase-grid" }, view);
   for (const p of bundle.phases) {
     const card = html("a", { className: "phase-card", href: `#/phase/${p.phase}` }, grid);
@@ -158,9 +160,13 @@ function markNav(page) {
 async function route() {
   const m = location.hash.match(/^#\/phase\/(\d+)$/);
   try {
+    if (location.hash !== "#/cluster") leaveCluster();
     if (location.hash === "#/playground") {
       markNav("playground");
       await playgroundPage(view);
+    } else if (location.hash === "#/cluster") {
+      markNav("cluster");
+      await clusterPage(view);
     } else if (m) {
       markNav("results");
       await phasePage(Number(m[1]));

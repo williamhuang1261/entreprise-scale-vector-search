@@ -97,7 +97,7 @@ if(EMSCRIPTEN)
     target_link_options(vs_engine PRIVATE
         -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createEngine
         -sENVIRONMENT=web,worker,node -sALLOW_MEMORY_GROWTH=1
-        "-sEXPORTED_FUNCTIONS=_vs_index_types,_vs_dataset_load,_vs_index_build,_vs_index_info,_vs_search_bench,_vs_search_query,_vs_index_free,_vs_last_error,_malloc,_free"
+        "-sEXPORTED_FUNCTIONS=_vs_index_types,_vs_dataset_load,_vs_index_build,_vs_index_info,_vs_search_bench,_vs_search_query,_vs_search_vector,_vs_partition,_vs_index_free,_vs_last_error,_malloc,_free"
         "-sEXPORTED_RUNTIME_METHODS=ccall,cwrap,UTF8ToString,stringToNewUTF8,HEAPF32,HEAP32")
     return()
 endif()
