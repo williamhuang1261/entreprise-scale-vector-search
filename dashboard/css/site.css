@@ -480,6 +480,19 @@ details.raw summary .mono {
   .playground {
     grid-template-columns: minmax(0, 1fr);
   }
+
+  /* One column: the cards join the page grid so their own order applies. (More specific than
+     the base .pg-left rule further down, which would otherwise win.) */
+  .playground > .pg-left,
+  .playground > .pg-right {
+    display: contents;
+  }
+
+  .order-1 { order: 1; }
+  .order-2 { order: 2; }
+  .order-3 { order: 3; }
+  .order-4 { order: 4; }
+  .order-5 { order: 5; }
 }
 
 .pg-left,

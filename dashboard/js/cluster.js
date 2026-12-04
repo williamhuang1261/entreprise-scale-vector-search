@@ -369,19 +369,21 @@ export async function clusterPage(view) {
   const grid = html("div", { className: "playground" }, view);
   const left = html("div", { className: "pg-left" }, grid);
   const right = html("div", { className: "pg-right" }, grid);
-  const card = (parent, step, title) => {
-    const box = html("section", { className: "card" }, parent);
-    const head = html("h2", {}, box);
-    html("span", { className: "step", textContent: step }, head);
-    head.append(title);
+  // No step numbers here: unlike the playground, these cards are not a sequence, and on narrow
+  // screens they are reordered.
+  const card = (parent, title, order) => {
+    const box = html("section", { className: `card order-${order}` }, parent);
+    html("h2", { textContent: title }, box);
     return box;
   };
   state.ui = {
-    setup: card(left, "1", "Cluster"),
-    load: card(left, "2", "Load and faults"),
-    servers: card(left, "3", "Shard servers"),
-    live: card(right, "4", "Live"),
-    tries: card(right, "5", "Try these"),
+    // On narrow screens the cards stack in this order, so the live view follows the controls
+    // directly instead of coming after every shard server.
+    setup: card(left, "Cluster", 1),
+    load: card(left, "Load and faults", 2),
+    servers: card(left, "Shard servers", 4),
+    live: card(right, "Live", 3),
+    tries: card(right, "Try these", 5),
   };
   renderSetup();
   renderLoad();
@@ -510,7 +512,7 @@ function renderServers() {
     const head = html("div", { className: "server-head" }, row);
     html("span", { textContent: `Shard ${s + 1}` }, head);
     const share = total ? last.load[s] / total : 0;
-    html("span", { className: "mono", textContent: last ? `${(100 * share).toFixed(1)}% of requests` : `${shard.size.toLocaleString("en-US")} vectors` }, head);
+    html("span", { className: "mono share", textContent: last ? `${(100 * share).toFixed(1)}% of requests` : `${shard.size.toLocaleString("en-US")} vectors` }, head);
     const bar = html("div", { className: "load-bar" }, row);
     html("div", { className: "load-fill" }, bar).style.width = `${Math.round(100 * share)}%`;
     const reps = html("div", { className: "replicas" }, row);
@@ -538,6 +540,18 @@ function renderServers() {
   });
 }
 
+/// Each shard's share of the requests in the last second, updated in place.
+function updateLoads() {
+  const last = state.series.at(-1);
+  if (!last || !state.cluster) return;
+  const total = last.load.reduce((a, b) => a + b, 0);
+  state.ui.servers.querySelectorAll(".server-row").forEach((row, s) => {
+    const share = total ? last.load[s] / total : 0;
+    row.querySelector(".share").textContent = `${(100 * share).toFixed(1)}% of requests`;
+    row.querySelector(".load-fill").style.width = `${Math.round(100 * share)}%`;
+  });
+}
+
 function tile(parent, label, value, ref = "") {
   const box = html("div", { className: "tile" }, parent);
   html("div", { className: "tile-label", textContent: label }, box);
@@ -548,7 +562,15 @@ function tile(parent, label, value, ref = "") {
 function render() {
   if (!state.ui || !document.body.contains(state.ui.live)) return;
   state.ui.updateRun?.();
-  renderServers();
+  // Redraw the server grid only when a replica changed state, so a click is never lost to a
+  // redraw; the load shares update in place every second.
+  const shape = state.cluster ? state.cluster.replicas.flat().map((r) => r.status).join() + state.cluster.shards.length : "";
+  if (shape !== state.ui.serversShape) {
+    state.ui.serversShape = shape;
+    renderServers();
+  } else {
+    updateLoads();
+  }
   const box = state.ui.live;
   box.querySelectorAll(":scope > :not(h2)").forEach((n) => n.remove());
   if (!state.cluster) {

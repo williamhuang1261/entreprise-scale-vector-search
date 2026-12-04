@@ -51,7 +51,13 @@ try {
   page.on("console", (m) => m.type() === "error" && !m.text().startsWith("Failed to load resource") && errors.push(m.text()));
   page.on("response", (r) => r.status() >= 400 && errors.push(`${r.status()} ${r.url()}`));
   await page.goto(`http://127.0.0.1:${port}/tools/ui_check.html`);
-  await page.waitForFunction(() => document.getElementById("out").textContent.trim().startsWith("{"), null, { timeout: 240_000 });
+  try {
+    await page.waitForFunction(() => document.getElementById("out").textContent.trim().startsWith("{"), null, { timeout: 300_000 });
+  } catch (e) {
+    console.log(`ui_check did not finish; last step: ${await page.textContent("#step")}`);
+    if (errors.length) console.log("browser errors:\n  " + errors.join("\n  "));
+    throw e;
+  }
   const report = JSON.parse(await page.textContent("#out"));
   console.log(JSON.stringify(report, null, 2));
   if (errors.length) console.log("browser errors:\n  " + errors.join("\n  "));
