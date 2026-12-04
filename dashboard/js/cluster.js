@@ -28,6 +28,7 @@ const state = {
   },
   cluster: null,
   running: false,
+  building: false,  // a cluster is being built: no load, no second build
   session: 0,   // each start of the load; loops from an earlier start see a newer value and exit
   series: [],   // one entry per window
   events: [],   // {t, label}
@@ -142,8 +143,22 @@ function teardown() {
 }
 
 async function buildCluster(status) {
+  if (state.building) throw new Error("a cluster is already being built");
+  state.building = true;
+  try {
+    return await buildClusterNow(status);
+  } finally {
+    state.building = false;
+    state.ui?.updateRun?.();
+    document.querySelectorAll(".try button").forEach((b) => (b.disabled = false));
+  }
+}
+
+async function buildClusterNow(status) {
   const f = state.settings;
   teardown();
+  state.ui?.updateRun?.();
+  document.querySelectorAll(".try button").forEach((b) => (b.disabled = true));
   const d = state.manifest.datasets.find((x) => x.name === f.dataset);
   status(`Loading ${d.title}…`);
   const data = await datasetArrays(d.name);
@@ -264,7 +279,7 @@ async function search(cluster, query) {
 
 function startLoad() {
   const cluster = state.cluster;
-  if (!cluster || state.running) return;
+  if (!cluster || state.running || state.building) return;
   state.running = true;
   const session = ++state.session;
   const live = () => state.running && state.session === session && state.cluster === cluster;
@@ -279,7 +294,8 @@ function startLoad() {
     let i = c * 97;
     while (live() && c < state.settings.clients) {
       const qi = i++ % d.queries;
-      const query = data.queries.subarray(qi * d.dim, (qi + 1) * d.dim);
+      // A copy, not a view: posting a view would copy the whole query set to every shard.
+      const query = data.queries.slice(qi * d.dim, (qi + 1) * d.dim);
       const t = performance.now();
       const r = await search(cluster, query);
       if (!live()) break;
@@ -288,6 +304,8 @@ function startLoad() {
       acc.asked += r.shards;
       acc.hedges += r.hedges;
       acc.partial += r.failed > 0 ? 1 : 0;
+      // With no live replica the answer comes back at once; wait so the page stays responsive.
+      if (r.failed === r.shards) await new Promise((resolve) => setTimeout(resolve, 20));
     }
   };
   const clients = new Set();
@@ -328,6 +346,11 @@ function startLoad() {
 
 function freshWindow() {
   return { latency: [], recall: 0, asked: 0, hedges: 0, partial: 0 };
+}
+
+/// For the browser smoke test: every one-second window of the current run.
+export function clusterSeries() {
+  return state.series;
 }
 
 /// Leaving the page stops the load (the workers stay, ready to resume).
@@ -425,6 +448,7 @@ function renderSetup() {
   const go = html("button", { type: "button", className: "primary", textContent: state.cluster ? "Rebuild the cluster" : "Start the cluster" }, actions);
   const note = html("p", { className: "muted small", role: "status" }, box);
   if (state.cluster) note.textContent = describeCluster(state.cluster);
+  go.disabled = state.building;
   go.addEventListener("click", async () => {
     go.disabled = true;
     try {
@@ -475,7 +499,7 @@ function renderLoad() {
     f.stragglerMs = Number(v);
     faults();
   });
-  select(box, "Hedged request after", f.hedgeMs, [[0, "Off"], [0.5, "0.5 ms"], [1, "1 ms"], [2, "2 ms"], [5, "5 ms"]], (v) => {
+  select(box, "Hedged request after", f.hedgeMs, [[0, "Off"], [1, "1 ms"], [2, "2 ms"], [5, "5 ms"]], (v) => {
     f.hedgeMs = Number(v);
     addEvent(f.hedgeMs ? `hedge ${f.hedgeMs} ms` : "hedging off");
   });
@@ -483,7 +507,7 @@ function renderLoad() {
   const run = html("button", { type: "button", className: "primary" }, actions);
   const update = () => {
     run.textContent = state.running ? "Stop the load" : "Start the load";
-    run.disabled = !state.cluster;
+    run.disabled = !state.cluster || state.building;
   };
   update();
   run.addEventListener("click", () => {
@@ -531,9 +555,16 @@ function renderServers() {
           renderServers();
           const p = startReplica(c, s, r.replica);
           renderServers();
-          await p;
-          addEvent(`shard ${s + 1} replica ${r.replica + 1} up`);
-          renderServers();
+          try {
+            await p;
+            addEvent(`shard ${s + 1} replica ${r.replica + 1} up`);
+          } catch {
+            if (state.cluster === c) {
+              r.worker?.terminate();
+              r.status = "down";
+            }
+          }
+          if (state.cluster === c) renderServers();
         }
       });
     }
@@ -666,27 +697,30 @@ function renderTries() {
     html("p", { className: "small", textContent: t.text }, item);
     const go = html("button", { type: "button", textContent: "Set it up and run" }, html("div", { className: "actions" }, item));
     go.addEventListener("click", async () => {
+      if (state.building) return;
       const f = state.settings;
-      const shape = ["dataset", "index", "shards", "replicas", "sharding"].some((k) => k in t.settings && f[k] !== t.settings[k]);
       Object.assign(f, t.settings);
+      // Rebuild unless the cluster that is running already has the shape this setup needs.
+      const c = state.cluster;
+      const fits = c && c.dataset.name === f.dataset && c.index === f.index && c.shards.length === f.shards &&
+        c.replicas[0].length === f.replicas && c.sharding === f.sharding &&
+        c.replicas.flat().every((r) => r.status === "up");
       renderSetup();
       renderLoad();
-      if (shape || !state.cluster) {
+      const note = state.ui.setup.querySelector("[role=status]");
+      try {
         state.running = false;
-        go.disabled = true;
-        const note = state.ui.setup.querySelector("[role=status]");
-        try {
+        if (!fits) {
           await buildCluster((text) => (note.textContent = text));
           note.textContent = describeCluster(state.cluster);
-        } finally {
-          go.disabled = false;
+        } else {
+          await Promise.all(c.replicas.flat().map((r) => r.worker.call("faults", faultArgs(r.shard, r.replica))));
         }
-      } else {
-        for (const row of state.cluster.replicas)
-          for (const r of row) if (r.status === "up") await r.worker.call("faults", faultArgs(r.shard, r.replica));
-        state.running = false;
+        startLoad();
+      } catch (e) {
+        note.className = "error small";
+        note.textContent = `Could not set it up: ${e.message}`;
       }
-      startLoad();
       renderSetup();
       render();
     });

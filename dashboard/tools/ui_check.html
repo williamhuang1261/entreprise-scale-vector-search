@@ -129,20 +129,37 @@
   clusterButton("Start the load").click();
   const tilesNow = () => Object.fromEntries([...cl.querySelectorAll(".tile")].map((t) =>
     [t.querySelector(".tile-label").textContent, t.querySelector(".tile-value").textContent]));
+  // The site's own module instance, for every window: a module script inside the site's frame
+  // shares its module map.
+  const hook = frame.contentDocument.createElement("script");
+  hook.type = "module";
+  hook.textContent = "import { clusterSeries } from './js/cluster.js'; window.clusterSeries = clusterSeries;";
+  frame.contentDocument.body.appendChild(hook);
+  await waitFor(() => frame.contentWindow.clusterSeries, 5000);
+  const clusterSeries = () => frame.contentWindow.clusterSeries();
   await sleep(4000);
   const before = tilesNow();
+  const crashedAt = clusterSeries().length;
   [...cl.querySelectorAll(".replica")].find((b) => b.textContent.includes("up")).click();
   await sleep(3000);
   const after = tilesNow();
+  // Every window from the crash on, including the one where requests in flight were cut off:
+  // these only stay whole if the coordinator retried them on the other replica.
+  const sinceCrash = clusterSeries().slice(crashedAt);
   clusterButton("Stop the load")?.click();
   const num = (v) => parseFloat(String(v).replace(/,/g, ""));
   report.checks.cluster = {
     qps: before["Queries per second"], recallBefore: before["Recall@10"], recallAfterCrash: after["Recall@10"],
-    missingAfterCrash: after["Answers missing a shard"], down: [...cl.querySelectorAll(".replica")].filter((b) => b.textContent.includes("down")).length,
+    missingAfterCrash: after["Answers missing a shard"],
+    windowsSinceCrash: sinceCrash.length,
+    worstRecallSinceCrash: Math.min(...sinceCrash.map((w) => w.recall ?? 0)),
+    worstMissingSinceCrash: Math.max(...sinceCrash.map((w) => w.partial)),
+    down: [...cl.querySelectorAll(".replica")].filter((b) => b.textContent.includes("down")).length,
   };
   const c = report.checks.cluster;
   const clusterOk = num(c.qps) > 0 && num(c.recallBefore) >= 0.99 && num(c.recallAfterCrash) >= 0.99 &&
-    num(c.missingAfterCrash) === 0 && c.down === 1;
+    num(c.missingAfterCrash) === 0 && c.down === 1 && c.windowsSinceCrash >= 2 &&
+    c.worstRecallSinceCrash >= 0.99 && c.worstMissingSinceCrash === 0;
 
   const ok = clusterOk && report.checks.playground.measured === report.checks.playground.reference &&
     report.checks.playground.chartPoints >= 10 && report.checks.playground.inspectedRows === 10 &&
