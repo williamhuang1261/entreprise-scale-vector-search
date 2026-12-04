@@ -14,6 +14,9 @@ up to 100 million vectors.
 - **Use the playground:** build an index and search it live. The C++ search engine is compiled to
   WebAssembly and runs in the page, with recall identical to the native build and speed compared with
   an Apple M4.
+- **[Run a live cluster](https://williamhuang1261.github.io/entreprise-scale-vector-search/#/cluster):** shard servers as Web Workers behind a coordinator with
+  replicas, hedged requests and failover. Inject slow servers or crash a replica, and watch tail
+  latency and recall react as they did in [Phase 7](docs/phase7.md).
 
 [![The playground: an IVF and an HNSW index built in the browser, their recall-vs-speed curves next to the same builds on an Apple M4](dashboard/preview.png)](https://williamhuang1261.github.io/entreprise-scale-vector-search/#/playground)
 

@@ -143,7 +143,7 @@ function hideTooltip() {
 }
 
 /// Render `spec` into `container`; `caption` names the figure (from the write-up).
-export function renderFigure(container, spec, { caption = "", link = "" } = {}) {
+export function renderFigure(container, spec, { caption = "", link = "", minPanelWidth = 300 } = {}) {
   const panels = spec.panels.map((p) => ({ ...p, row: p.row ?? 0, col: p.col ?? 0 }));
   completeLabels(panels);
   panels.sort((a, b) => a.row - b.row || a.col - b.col);
@@ -188,7 +188,7 @@ export function renderFigure(container, spec, { caption = "", link = "" } = {}) 
   let lastWidth = 0;
   function draw() {
     const width = grid.clientWidth || container.clientWidth;
-    const fit = Math.max(1, Math.min(cols, Math.floor((width + 20) / 300)));
+    const fit = Math.max(1, Math.min(cols, Math.floor((width + 20) / (minPanelWidth + 20))));
     grid.style.gridTemplateColumns = `repeat(${fit}, minmax(0, 1fr))`;
     grid.replaceChildren();
     const panelWidth = (width - 20 * (fit - 1)) / fit;

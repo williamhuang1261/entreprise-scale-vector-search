@@ -24,6 +24,7 @@
 
 #include "vs/dataset.hpp"
 #include "vs/index.hpp"
+#include "vs/kmeans.hpp"
 #include "vs/metrics.hpp"
 #include "vs/system.hpp"
 
@@ -309,6 +310,52 @@ EMSCRIPTEN_KEEPALIVE const char* vs_search_query(int id, const char* search_spec
             .key("recall").value(query_recall(r.labels.data(), r.labels.size(), truth.data(), kk))
             .key("distance_computations").value(static_cast<double>(r.distance_computations))
             .close();
+        return finish(j);
+    });
+}
+
+/// Search one arbitrary query vector (a shard server answering the coordinator):
+/// {labels, distances, distance_computations, seconds}. Labels are this index's own row numbers.
+EMSCRIPTEN_KEEPALIVE const char* vs_search_vector(int id, const char* search_spec, int k, const float* query) {
+    return guarded([&] {
+        const Index& index = index_of(id);
+        Timer t;
+        const auto r = index.search({query, 1, index.dim()}, static_cast<std::size_t>(k), {1, Params::parse(search_spec)});
+        const double seconds = t.seconds();
+        Json j;
+        j.open()
+            .key("labels").array(r.labels)
+            .key("distances").array(r.distances)
+            .key("distance_computations").value(static_cast<double>(r.distance_computations))
+            .key("seconds").value(seconds)
+            .close();
+        return finish(j);
+    });
+}
+
+/// k-means partitioning of a dataset's base vectors (cluster sharding): {owner: [partition per
+/// vector], centroids: [[...], ...]}. Cosine data is normalized first, as the indexes do.
+EMSCRIPTEN_KEEPALIVE const char* vs_partition(int dataset, int parts, int seed) {
+    return guarded([&] {
+        if (dataset < 0 || static_cast<std::size_t>(dataset) >= g_datasets.size())
+            throw std::invalid_argument("no dataset with id " + std::to_string(dataset));
+        const Dataset& ds = *g_datasets[static_cast<std::size_t>(dataset)];
+        Matrix<float> data = ds.base;
+        if (ds.metric == Metric::Cosine) normalize_rows(data);
+        KMeansOptions km;
+        km.k = static_cast<std::size_t>(parts);
+        km.seed = static_cast<std::uint64_t>(seed);
+        km.threads = 1;
+        km.spherical = ds.metric == Metric::Cosine;
+        Matrix<float> centroids = kmeans(data, km).centroids;
+        if (ds.metric == Metric::Cosine) normalize_rows(centroids);
+        std::vector<std::uint32_t> owner;
+        assign_nearest(data, centroids, 1, owner);
+        Json j;
+        j.open().key("owner").array(owner).key("centroids").open_array();
+        for (std::size_t c = 0; c < centroids.rows(); ++c)
+            j.array(std::vector<float>(centroids.row(c), centroids.row(c) + centroids.dim()));
+        j.close_array().close();
         return finish(j);
     });
 }

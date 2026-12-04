@@ -6,16 +6,20 @@
   Drives the site like a user and reports what happened: every phase page renders its figures;
   hovering a point shows a tooltip; a legend click hides a series; "Show data" opens a table; the
   playground builds HNSW on SIFT in the browser, measures it with recall identical to the M4
-  reference, sweeps every setting and inspects a query. Build the engine first
+  reference, sweeps every setting and inspects a query; the live cluster starts 4 shards × 2 replicas,
+  serves load, and keeps full recall with no missing shard after a replica is crashed. Build the
+  engine first
   (scripts/build_dashboard.sh), serve dashboard/ (python3 -m http.server from it) and open
   /tools/ui_check.html.
   The report is shown on the page and POSTed to /result when a test server accepts it.
 -->
+<p id="step">starting</p>
 <pre id="out">running…</pre>
 <iframe id="site" src="../index.html#/" style="width: 1200px; height: 900px; border: 0"></iframe>
 <script type="module">
   const frame = document.getElementById("site");
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const step = (text) => (document.getElementById("step").textContent = text);
   const report = { pages: {}, checks: {} };
 
   async function waitFor(fn, timeout = 8000) {
@@ -31,15 +35,25 @@
   async function visit(hash) {
     frame.contentWindow.location.hash = hash;
     const doc = frame.contentDocument;
-    const title = hash === "#/" ? "Vector" : hash === "#/playground" ? "Playground" : "Phase";
+    const title = hash === "#/" ? "Results" : hash === "#/playground" ? "Playground" : hash === "#/cluster" ? "Live cluster" : "Phase";
     await waitFor(() => doc.querySelector("h1")?.textContent.startsWith(title));
     await waitFor(() => !doc.querySelector(".figure .muted") || doc.querySelectorAll(".figure .muted").length === 0);
     await sleep(200);
     return doc;
   }
 
+  // Any exception becomes a failed report, so a broken check says why instead of timing out.
+  window.addEventListener("unhandledrejection", (e) => finishWithError(e.reason));
+  window.addEventListener("error", (e) => finishWithError(e.error ?? e.message));
+  function finishWithError(error) {
+    report.ok = false;
+    report.error = String(error?.stack ?? error);
+    document.getElementById("out").textContent = JSON.stringify(report, null, 2);
+  }
+
   await new Promise((r) => frame.addEventListener("load", r, { once: true }));
   for (let n = 0; n <= 8; n++) {
+    step(`results page ${n}`);
     const doc = await visit(`#/phase/${n}`);
     report.pages[n] = {
       figures: doc.querySelectorAll(".figure").length,
@@ -79,6 +93,7 @@
   report.checks.table = { rows: figure.querySelectorAll(".data-table tbody tr").length, label: show.textContent };
 
   // Playground: build HNSW on SIFT (the defaults), measure, sweep, inspect.
+  step("playground");
   const pg = await visit("#/playground");
   const build = await waitFor(() => pg.querySelector("button.primary"), 20000);
   build.click();
@@ -98,7 +113,55 @@
   report.checks.playground = { measured, reference, chartPoints, inspectedRows: inspected,
                                status: pg.querySelector(".card [role=status]")?.textContent };
 
-  const ok = report.checks.playground.measured === report.checks.playground.reference &&
+  // Live cluster: start it, serve load, crash a replica, keep serving.
+  step("cluster");
+  const cl = await visit("#/cluster");
+  const clusterButton = (text) => [...cl.querySelectorAll("button")].find((b) => b.textContent === text);
+  const start = await waitFor(() => clusterButton("Start the cluster") || clusterButton("Rebuild the cluster"), 20000);
+  start.click();
+  step("cluster: starting the servers");
+  await waitFor(() => {
+    const status = cl.querySelector(".card [role=status]")?.textContent ?? "";
+    const replicas = [...cl.querySelectorAll(".replica")];
+    return /^\d+ shard/.test(status) && replicas.length && !replicas.some((b) => b.textContent.includes("starting"));
+  }, 90000);
+  step("cluster: load");
+  clusterButton("Start the load").click();
+  const tilesNow = () => Object.fromEntries([...cl.querySelectorAll(".tile")].map((t) =>
+    [t.querySelector(".tile-label").textContent, t.querySelector(".tile-value").textContent]));
+  // The site's own module instance, for every window: a module script inside the site's frame
+  // shares its module map.
+  const hook = frame.contentDocument.createElement("script");
+  hook.type = "module";
+  hook.textContent = "import { clusterSeries } from './js/cluster.js'; window.clusterSeries = clusterSeries;";
+  frame.contentDocument.body.appendChild(hook);
+  await waitFor(() => frame.contentWindow.clusterSeries, 5000);
+  const clusterSeries = () => frame.contentWindow.clusterSeries();
+  await sleep(4000);
+  const before = tilesNow();
+  const crashedAt = clusterSeries().length;
+  [...cl.querySelectorAll(".replica")].find((b) => b.textContent.includes("up")).click();
+  await sleep(3000);
+  const after = tilesNow();
+  // Every window from the crash on, including the one where requests in flight were cut off:
+  // these only stay whole if the coordinator retried them on the other replica.
+  const sinceCrash = clusterSeries().slice(crashedAt);
+  clusterButton("Stop the load")?.click();
+  const num = (v) => parseFloat(String(v).replace(/,/g, ""));
+  report.checks.cluster = {
+    qps: before["Queries per second"], recallBefore: before["Recall@10"], recallAfterCrash: after["Recall@10"],
+    missingAfterCrash: after["Answers missing a shard"],
+    windowsSinceCrash: sinceCrash.length,
+    worstRecallSinceCrash: Math.min(...sinceCrash.map((w) => w.recall ?? 0)),
+    worstMissingSinceCrash: Math.max(...sinceCrash.map((w) => w.partial)),
+    down: [...cl.querySelectorAll(".replica")].filter((b) => b.textContent.includes("down")).length,
+  };
+  const c = report.checks.cluster;
+  const clusterOk = num(c.qps) > 0 && num(c.recallBefore) >= 0.99 && num(c.recallAfterCrash) >= 0.99 &&
+    num(c.missingAfterCrash) === 0 && c.down === 1 && c.windowsSinceCrash >= 2 &&
+    c.worstRecallSinceCrash >= 0.99 && c.worstMissingSinceCrash === 0;
+
+  const ok = clusterOk && report.checks.playground.measured === report.checks.playground.reference &&
     report.checks.playground.chartPoints >= 10 && report.checks.playground.inspectedRows === 10 &&
     Object.values(report.pages).every((p) => p.figures > 0 && p.errors === 0) && report.checks.tooltip &&
     report.checks.legend.pressed === "false" && report.checks.legend.pathsAfter < report.checks.legend.pathsBefore &&
